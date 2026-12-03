@@ -1420,7 +1420,7 @@ fn bare_and_aliased_app_imports_cannot_evade_the_scan() {
     assert!(!group_contains_root("use crate::{apple, ui::x};\n", "app"));
 }
 
-/// AppState holds exactly eight named owners; unrelated flat state must not return.
+/// AppState holds exactly its named owners; unrelated flat state must not return.
 #[test]
 fn app_state_contains_only_named_owners() {
     let state_rs = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/state.rs");
@@ -1461,20 +1461,39 @@ fn app_state_contains_only_named_owners() {
     }
     let expected = [
         "platform",
+        "config",
         "renderer",
         "diag",
         "frontend",
         "match_state",
         "process_assets",
+        "strings",
+        "shell_rules",
         "audio",
         "persistence",
+        "settings",
+        "saved_games",
+        "external_launch",
+        "loading",
+        "random",
+        "startup",
+        "exit",
+        "device_loss",
+        "maps",
+        "movie_player",
+        "movies",
+        "dialogs",
+        "shell_layout",
+        "shell_art",
     ];
     assert_eq!(
         fields, expected,
-        "AppState must contain exactly the eight F12 owners. A new per-match \
-         fact belongs in MatchState (or one of its owners); a new process fact \
-         belongs in the platform/process/renderer/audio/frontend/persistence/\
-         diagnostics owner it is scoped to."
+        "AppState must contain exactly the owners listed here, in this order. A \
+         new per-match fact belongs in MatchState (or one of its owners); a new \
+         process fact belongs in the platform/config/renderer/diagnostics/frontend/\
+         process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
+         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         shell-art owner it is scoped to."
     );
 }
 
@@ -1540,7 +1559,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 875;
+const KNOT_COUNT: usize = 656;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -1663,6 +1682,19 @@ fn ident_before(code: &str, end: usize) -> Option<&str> {
 /// Every `impl` block in blanked `code`: its self type's last path segment
 /// and the range of its body.
 fn impl_blocks(code: &str) -> Vec<(String, usize, usize)> {
+    impl_block_paths(code)
+        .into_iter()
+        .map(|(path, _, open, close)| {
+            let name = path.rsplit("::").next().unwrap_or("").trim();
+            (name.to_string(), open, close)
+        })
+        .collect()
+}
+
+/// Every `impl` block in blanked `code`: its self type's path without
+/// generic arguments, whether it implements a trait, and the range of its
+/// body.
+fn impl_block_paths(code: &str) -> Vec<(&str, bool, usize, usize)> {
     let bytes = code.as_bytes();
     let mut out = Vec::new();
     for (at, _) in code.match_indices("impl") {
@@ -1705,6 +1737,7 @@ fn impl_blocks(code: &str) -> Vec<(String, usize, usize)> {
                 header = header[close + 1..].trim();
             }
         }
+        let of_trait = header.contains(" for ");
         if let Some((_, ty)) = header.split_once(" for ") {
             header = ty.trim();
         }
@@ -1712,8 +1745,7 @@ fn impl_blocks(code: &str) -> Vec<(String, usize, usize)> {
             header = header[..at].trim();
         }
         let base = header.split('<').next().unwrap_or("").trim();
-        let name = base.rsplit("::").next().unwrap_or("").trim();
-        out.push((name.to_string(), open, close));
+        out.push((base, of_trait, open, close));
     }
     out
 }
@@ -4053,3 +4085,9 @@ mod shared_state;
 
 // Panic guards for the readers of outside data.
 mod outside_data;
+
+// Ratchets that keep the client's ownership from getting worse while it is untangled.
+mod client_owners;
+
+// The client's layers, and a ratchet that keeps its code from naming a layer above its own.
+mod client_layers;

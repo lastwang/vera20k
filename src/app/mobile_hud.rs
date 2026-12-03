@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::app::input::hotkeys::HotkeyCommand;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::{SidebarAction, SidebarTab};
 
@@ -368,15 +369,28 @@ fn apply(state: &mut AppState, command: Command) {
             };
             if let Some(bar) = bar {
                 state.match_state.input.touch_force_fire = false;
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 dispatch_command_bar(
                     &mut state.platform,
+                    &state.config,
                     &mut state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
                     &mut state.match_state,
-                    &mut state.process_assets,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
                     &mut state.audio,
-                    &mut state.persistence,
+                    &state.persistence,
+                    &mut state.settings,
                     bar,
                     false,
                 );
@@ -409,15 +423,35 @@ fn apply(state: &mut AppState, command: Command) {
             let input = &mut state.match_state.input;
             input.queued_order_mode = crate::app::types::OrderMode::Move;
             input.touch_force_fire = false;
+            let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::dispatch::unselect_all(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+                &mut sounds,
+                &state.settings,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
-                &state.persistence,
+                sounds,
             );
         }
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
@@ -461,22 +495,41 @@ fn apply(state: &mut AppState, command: Command) {
 }
 
 fn sidebar(state: &mut AppState, action: SidebarAction) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::input::dispatch::apply_sidebar_action(
         &mut state.platform,
+        &state.config,
         &state.renderer,
         &state.diag,
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
-        &mut state.persistence,
+        &state.persistence,
+        &mut state.settings,
         action,
     );
 }
 
 /// The strip a buildable type's cameo sits on.
 fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
-    let rules = crate::app::state::active_rules(&state.frontend, &state.match_state)?;
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    )?;
     let object = rules.object(id)?;
     Some(SidebarTab::for_category(
         crate::sim::production::category_for_object(object),
@@ -485,8 +538,17 @@ fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
 
 /// Keep only the selected objects of one type.
 fn select_type(state: &mut AppState, type_name: &str) {
-    let selected =
-        crate::app::input::dispatch::selected_in_order(&state.frontend, &state.match_state);
+    let selected = crate::app::input::dispatch::selected_in_order(
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+    );
     let Some(sim) = state
         .match_state
         .sim_runtime
@@ -508,33 +570,73 @@ fn select_type(state: &mut AppState, type_name: &str) {
     if keep.is_empty() {
         return;
     }
+    let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::input::dispatch::queue_selection_snapshot_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
-        &mut state.audio.sfx_player,
-        &state.persistence,
+        rules_source,
+        &state.shell_rules,
+        &state.strings,
+        &mut sounds,
+        &state.settings,
         keep,
         false,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
 /// Replace the selection with `ids`.
 fn select(state: &mut AppState, ids: Vec<u64>) {
+    let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::input::dispatch::queue_selection_snapshot_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
-        &mut state.audio.sfx_player,
-        &state.persistence,
+        rules_source,
+        &state.shell_rules,
+        &state.strings,
+        &mut sounds,
+        &state.settings,
         ids,
         false,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
@@ -548,8 +650,17 @@ fn keep_category(state: &mut AppState, kind: &str) {
         "aircraft" => EntityCategory::Aircraft,
         _ => return,
     };
-    let selected =
-        crate::app::input::dispatch::selected_in_order(&state.frontend, &state.match_state);
+    let selected = crate::app::input::dispatch::selected_in_order(
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+    );
     let Some(sim) = state
         .match_state
         .sim_runtime
@@ -576,7 +687,14 @@ fn select_all_type(state: &mut AppState, type_name: &str) {
     };
     let sim = &runtime.simulation;
     let control = sim.control_projection();
-    let rules = crate::app::state::active_rules(&state.frontend, &state.match_state);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let ids: Vec<u64> = sim
         .entities()
         .values_sorted()
@@ -608,8 +726,17 @@ fn click(state: &mut AppState, button: winit::event::MouseButton) {
 
 /// The one selected object when it is an own building.
 fn selected_building(state: &AppState) -> Option<u64> {
-    let selected =
-        crate::app::input::dispatch::selected_in_order(&state.frontend, &state.match_state);
+    let selected = crate::app::input::dispatch::selected_in_order(
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+    );
     let [id] = selected[..] else {
         return None;
     };
@@ -639,17 +766,37 @@ fn building_order(state: &mut AppState, action: &str) {
     else {
         return;
     };
+    let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::input::commands::schedule_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
-        &mut state.audio.sfx_player,
-        &state.persistence,
+        rules_source,
+        &state.shell_rules,
+        &state.strings,
+        &mut sounds,
+        &state.settings,
         &owner,
         payload,
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
@@ -671,7 +818,7 @@ fn keep_modes(state: &mut AppState) {
             &state.renderer,
             &state.frontend.screen,
             &state.match_state.match_presentation,
-            &state.persistence,
+            &state.settings,
         );
         let input = &mut state.match_state.input;
         input.cursor_x = x as f32 + w as f32 / 2.0;
@@ -705,9 +852,16 @@ pub(crate) fn aim_touch(
 /// The object under the cursor, when the player can see it.
 fn object_under_cursor(state: &AppState) -> Option<u64> {
     crate::app::input::entity_pick::cursor_hover_object(
-        &state.platform,
-        &state.frontend,
+        &state.config,
         &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
     )?
     .techno()
     .map(|target| target.stable_id)
@@ -847,7 +1001,7 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     let view = presentation.sidebar_projection.view()?;
     let frame = crate::app::state::sidebar_frame(
         &state.platform,
-        &state.persistence,
+        &state.settings,
         &state.renderer,
         &state.frontend.screen,
         spec,
@@ -887,7 +1041,7 @@ fn snapshot(state: &mut AppState) -> Value {
     let match_state = &state.match_state;
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
-    let csf = state.process_assets.csf.as_ref();
+    let csf = state.strings.table();
 
     let aim = input.targeting_mode.as_ref().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",
@@ -938,7 +1092,14 @@ fn snapshot(state: &mut AppState) -> Value {
     out["items"] = Value::Array(items);
     out["supers"] = Value::Array(supers);
 
-    let selected = crate::app::input::dispatch::selected_in_order(frontend, match_state);
+    let selected = crate::app::input::dispatch::selected_in_order(
+        match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            &state.shell_rules,
+            &match_state.sim_runtime,
+        ),
+    );
     if let Some(runtime) = match_state.sim_runtime.runtime() {
         let sim = &runtime.simulation;
         let rules = &runtime.resources.rules;
