@@ -1323,6 +1323,24 @@ impl Simulation {
     pub fn substrate_mut_for_test(&mut self) -> &mut ObjectSubstrate {
         substrate_mut_for_test(&mut self.substrate)
     }
+
+    /// The world-owned slave manager of `master`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_record_for_test(
+        &self,
+        master: u64,
+    ) -> Option<&crate::sim::slave_manager::SlaveManager> {
+        self.substrate.slave_managers.get(master)
+    }
+
+    /// The world-owned slave manager of `master`, for an inconsistency fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_record_mut_for_test(
+        &mut self,
+        master: u64,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        self.substrate.slave_managers.get_mut(master)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1751,6 +1769,7 @@ impl Simulation {
     /// Install a newly constructed map grid and capture the real CellClass
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
+        self.approach_threat_memos.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,

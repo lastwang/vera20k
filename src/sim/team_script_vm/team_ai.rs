@@ -40,7 +40,6 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -291,6 +290,10 @@ impl Simulation {
         );
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
+        self.team_script_vm.sync_action3_cache();
+        self.substrate
+            .occupancy
+            .sync_entity_slots(&self.substrate.entities);
         if self.target_scans_batched() {
             let leaders = due_patrol_leaders(
                 self.object_placement_scope_depth(),
@@ -302,6 +305,7 @@ impl Simulation {
                 patrol_period,
                 rules,
             );
+            self.substrate.entities.begin_pass();
             answer_batched_direct_scans(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -373,6 +377,7 @@ impl Simulation {
             }
         }
         finish_batched_scans(&mut self.scan_batch);
+        self.team_script_vm.sync_action3_cache();
     }
 
     /// What the team pass's precompute reads ([`super::parallel_team`]).
@@ -387,6 +392,7 @@ impl Simulation {
             occupancy: &self.substrate.occupancy,
             raw_occupation: &self.substrate.raw_cell_occupation,
             entities: &self.substrate.entities,
+            slave_managers: &self.substrate.slave_managers,
             voxel_anims: &self.substrate.voxel_anims,
             interner: &self.interner,
             type_tech_levels: &self.type_tech_levels,
@@ -543,6 +549,17 @@ pub(super) fn due_patrol_leaders(
         .collect()
 }
 
+/// Outcome of [`Simulation::team_recalc`], distinguishing an empty-team
+/// destruction with zero external side effects (which leaves other teams'
+/// precomputed centers and recruit buckets valid) from one with tag/follow-up
+/// effects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TeamRecalcOutcome {
+    Alive,
+    DestroyedCleanEmpty,
+    DestroyedWithEffects,
+}
+
 impl Simulation {
     /// `TeamClass::AI @ 0x006E9140` up to its action dispatch.
     fn team_ai(
@@ -591,9 +608,15 @@ impl Simulation {
             && !(!team.formed && (team.full_strength || team.forced_active));
         // `0x006E917B`: a changed membership is recounted; an emptied team
         // that has been full is destroyed there.
-        if team.altered && !self.team_recalc(team_id, rules, registry, frame_effects) {
-            prep.invalidate();
-            return;
+        if team.altered {
+            match self.team_recalc(team_id, rules, registry, frame_effects) {
+                TeamRecalcOutcome::Alive => {}
+                TeamRecalcOutcome::DestroyedCleanEmpty => return,
+                TeamRecalcOutcome::DestroyedWithEffects => {
+                    prep.invalidate();
+                    return;
+                }
+            }
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
@@ -602,13 +625,19 @@ impl Simulation {
             self.team_under_strength_retreat(team_id, rules, registry, frame_effects);
             prep.invalidate();
         }
-        let vm = &mut self.team_script_vm;
-        let Some(team) = vm.teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
         // `0x006E91AD..0x006E91F5`: a full team forms: its members are
         // initiated when it was reforming, and its script starts over.
+        // Only borrow mutably when forming so `write_stamp` stays intact for
+        // `take_precomputed_center` below.
         if !team.formed && (team.full_strength || team.forced_active) {
+            let team = self
+                .team_script_vm
+                .teams
+                .get_mut(&team_id)
+                .expect("resolved above");
             team.formed = true;
             team.has_been_full = true;
             team.under_strength = false;
@@ -620,16 +649,16 @@ impl Simulation {
             team.cursor = -1;
             team.advance_pending = true;
         }
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            return;
+        };
         if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
-            let is_action_10 = self
-                .team_script_vm
-                .teams
-                .get(&team_id)
-                .is_some_and(|team| team.current_action(&self.team_script_vm) == 10);
+            let is_action_10 = team.current_action(&self.team_script_vm) == 10;
             if center_eligible
                 && let Some((zone, closest)) = prep.take_precomputed_center(
                     team_id,
                     is_action_10,
+                    &self.team_script_vm,
                     &self.substrate.entities,
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
@@ -645,7 +674,7 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
+                    &self.substrate.entities, &self.substrate.slave_managers,
                     &self.substrate.voxel_anims,
                     &self.interner,
                     &self.type_tech_levels,
@@ -673,9 +702,11 @@ impl Simulation {
         // that could not fill before `DissolveUnfilledTeamDelay=` in a
         // multiplayer game, is destroyed.
         if team.dissolves(current_frame, unfilled_team_timeout) {
+            let was_empty = team.members.is_empty();
+            let was_leaving_map = team.leaving_map;
             // TeamClass::AI @0x006E9140, retail gamemd.exe:6E92D0..6E9320
             // raises23 while the empty Team still exists for HasOccurred23.
-            if team.leaving_map {
+            if was_leaving_map {
                 self.raise_team_left_map_tags(
                     TeamTagOrder::Forward,
                     rules,
@@ -693,8 +724,11 @@ impl Simulation {
                 team_id,
                 rules,
             );
+            let had_follow_ups = !self.substrate.call_follow_ups.is_empty();
             self.apply_call_follow_ups(rules, frame_effects);
-            prep.invalidate();
+            if !was_empty || was_leaving_map || had_follow_ups {
+                prep.invalidate();
+            }
             return;
         }
         // The head member's warp-in (`vt+0x1D8`, Techno `+0x271`).
@@ -770,7 +804,7 @@ impl Simulation {
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
+                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -827,10 +861,10 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> TeamRecalcOutcome {
         let vm = &mut self.team_script_vm;
         let Some(team) = vm.teams.get(&team_id) else {
-            return false;
+            return TeamRecalcOutcome::DestroyedCleanEmpty;
         };
         let desired = vm
             .task_force_entries(team)
@@ -847,7 +881,8 @@ impl Simulation {
             team.full_strength = false;
             team.zone = None;
             if team.has_been_full {
-                if team.leaving_map {
+                let was_leaving_map = team.leaving_map;
+                if was_leaving_map {
                     //6EA49F..6EA4D2 raises23 while this empty Team still
                     //exists. Callbacks can destroy Teams or create new Tags.
                     self.raise_team_left_map_tags(
@@ -867,8 +902,13 @@ impl Simulation {
                     team_id,
                     rules,
                 );
+                let had_follow_ups = !self.substrate.call_follow_ups.is_empty();
                 self.apply_call_follow_ups(rules, frame_effects);
-                return false;
+                return if !was_leaving_map && !had_follow_ups {
+                    TeamRecalcOutcome::DestroyedCleanEmpty
+                } else {
+                    TeamRecalcOutcome::DestroyedWithEffects
+                };
             }
         } else {
             team.full_strength = total == desired;
@@ -890,7 +930,7 @@ impl Simulation {
         if was_under_strength != team.under_strength {
             team.reforming = true;
         }
-        true
+        TeamRecalcOutcome::Alive
     }
 }
 
@@ -909,6 +949,7 @@ pub(super) fn compute_team_center_readonly(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -997,7 +1038,7 @@ pub(super) fn compute_team_center_readonly(
                         object_placement_scope_depth,
                         occupancy,
                         raw_occupation,
-                        entities,
+                        entities, slave_managers,
                         interner,
                         terrain_objects,
                         session,
@@ -1029,6 +1070,7 @@ pub(crate) fn team_calc_center(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -1053,7 +1095,7 @@ pub(crate) fn team_calc_center(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         voxel_anims,
         interner,
         type_tech_levels,
@@ -1108,6 +1150,7 @@ fn team_member_refuses_cell(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1131,7 +1174,7 @@ fn team_member_refuses_cell(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1331,7 +1374,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.type_tech_levels,
@@ -1451,7 +1494,7 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
+                    &self.substrate.entities, &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1893,12 +1936,12 @@ pub(super) fn team_member_distance(
 ) -> i32 {
     target
         .and_then(|target| {
-            object_distance_to(
+            crate::sim::movement::ground_pose::entity_distance_to(
                 entities,
                 voxel_anims,
                 terrain_objects,
                 terrain,
-                member.stable_id(),
+                member,
                 target.target_kind(),
             )
         })
@@ -1946,7 +1989,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -1972,7 +2015,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,

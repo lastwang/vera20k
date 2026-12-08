@@ -23,7 +23,7 @@ use crate::util::sparse::Sparse;
 
 use super::{
     BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air,
-    legacy_bomb_wire, legacy_manager_cache, voxel_recoil,
+    legacy_bomb_wire, legacy_manager_cache, legacy_slave_wire, voxel_recoil,
 };
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
@@ -76,12 +76,16 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     animation: &'a Option<Animation>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
     miner: &'a Option<Box<Miner>>,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    slave_manager: &'a Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    #[serde(
+        rename = "slave_manager",
+        skip_serializing_if = "legacy_slave_wire::absent",
+        serialize_with = "legacy_slave_wire::serialize"
+    )]
+    legacy_slave_wire: legacy_slave_wire::Slot,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
     cloak: &'a Option<Box<CloakRuntime>>,
     stealth_ability: &'a StealthAbility,
-    low_bridge_tube_state: &'a Option<LowBridgeTubeMovementState>,
+    low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
     capture_manager: &'a Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
@@ -109,7 +113,7 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     door: &'a crate::sim::door::DoorClass,
     behind_anim: Option<crate::sim::anim_class::AnimId>,
     infantry: &'a Option<crate::sim::infantry::InfantryRuntime>,
-    rocking: &'a Option<crate::sim::rocking::RockingState>,
+    rocking: Option<&'a crate::sim::rocking::RockingState>,
     mission: MissionCom,
     passive_scan: crate::sim::world::PassiveScan,
     mission_leaf: &'a MissionLeafState,
@@ -179,10 +183,10 @@ impl<'a> GameEntityWireRef<'a> {
             on_bridge: &entity.on_bridge,
             animation: &entity.animation,
             miner: &entity.miner,
-            slave_manager: &entity.slave_manager,
+            legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: &entity.cloak,
             stealth_ability: &entity.stealth_ability,
-            low_bridge_tube_state: &entity.low_bridge_tube_state,
+            low_bridge_tube_state: entity.low_bridge_tube_state.as_deref(),
             capture_manager: &entity.capture_manager,
             spawn_manager: &entity.spawn_manager,
             fall: &entity.fall,
@@ -200,10 +204,10 @@ impl<'a> GameEntityWireRef<'a> {
             sinking: &entity.sinking,
             passenger_role: &entity.passenger_role,
             bunker: &entity.bunker,
-            door: &entity.door,
+            door: &entity.seldom.door,
             behind_anim: entity.rare_links.behind_anim,
             infantry: &entity.infantry,
-            rocking: &entity.rocking,
+            rocking: entity.rocking.as_deref(),
             mission,
             passive_scan: hot.passive_scan(),
             mission_leaf: &entity.mission_leaf,
@@ -293,14 +297,18 @@ pub(in crate::sim) struct GameEntityWire {
     animation: Option<Animation>,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
     miner: Option<Box<Miner>>,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    #[serde(
+        rename = "slave_manager",
+        default,
+        deserialize_with = "legacy_slave_wire::deserialize"
+    )]
+    legacy_slave_wire: legacy_slave_wire::Slot,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
     cloak: Option<Box<CloakRuntime>>,
     #[serde(default)]
     stealth_ability: StealthAbility,
     #[serde(default)]
-    low_bridge_tube_state: Option<LowBridgeTubeMovementState>,
+    low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
     capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
@@ -341,7 +349,7 @@ pub(in crate::sim) struct GameEntityWire {
     #[serde(default)]
     infantry: Option<crate::sim::infantry::InfantryRuntime>,
     #[serde(default)]
-    rocking: Option<crate::sim::rocking::RockingState>,
+    rocking: Option<Box<crate::sim::rocking::RockingState>>,
     mission: MissionCom,
     #[serde(default)]
     passive_scan: crate::sim::world::PassiveScan,
@@ -392,6 +400,8 @@ impl GameEntityWire {
         }
         let foot_air = (self.foot_air != foot_air::FootAirState::new(self.stable_id))
             .then(|| Box::new(self.foot_air));
+        let mut seldom = self.seldom;
+        seldom.door = self.door;
         let entity = GameEntity {
             stable_id: self.stable_id,
             emp: self.emp,
@@ -424,7 +434,7 @@ impl GameEntityWire {
             on_bridge: self.on_bridge,
             animation: self.animation,
             miner: self.miner,
-            slave_manager: self.slave_manager,
+            legacy_slave_wire: self.legacy_slave_wire,
             cloak: self.cloak,
             stealth_ability: self.stealth_ability,
             low_bridge_tube_state: self.low_bridge_tube_state,
@@ -442,7 +452,6 @@ impl GameEntityWire {
             sinking: self.sinking,
             passenger_role: self.passenger_role,
             bunker: self.bunker,
-            door: self.door,
             infantry: self.infantry,
             rocking: self.rocking,
             mission: self.mission,
@@ -450,7 +459,7 @@ impl GameEntityWire {
             drain: self.drain,
             parasite: self.parasite,
             names_unread: NamesUnread::default(),
-            seldom: self.seldom,
+            seldom,
         };
         (entity, hot)
     }

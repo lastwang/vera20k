@@ -10,7 +10,6 @@ use super::world_receiver::{
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
@@ -1036,21 +1035,29 @@ fn admit_attacker_fire<'r>(
 /// (`0x007362FB..0x0073635A`), which a Temporal chain and the teleport's
 /// warp-out both set, and gates the update on IsAlive (`+0x90`,
 /// `0x007365BB`), so a crashing Unit's wreck still reaches it at Health 0.
+#[inline]
+pub(crate) fn unit_reaches_fire_update_entity(entity: &GameEntity) -> bool {
+    entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
+}
+
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
-    })
+    entities.get(id).is_some_and(unit_reaches_fire_update_entity)
+}
+
+#[inline]
+pub(crate) fn unit_fire_visit_admitted_entity(entity: &GameEntity) -> bool {
+    unit_reaches_fire_update_entity(entity)
+        && !(entity.passenger_role().is_inside_transport()
+            && !entity.passenger_role().in_open_transport())
 }
 
 /// Whether a Unit's fire visit runs at all: it reaches the firing update
 /// ([`unit_reaches_fire_update`]) and is not shut inside a transport; an
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
-    unit_reaches_fire_update(entities, id)
-        && entities.get(id).is_some_and(|actor| {
-            !(actor.passenger_role().is_inside_transport()
-                && !actor.passenger_role().in_open_transport())
-        })
+    entities
+        .get(id)
+        .is_some_and(unit_fire_visit_admitted_entity)
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the
@@ -2186,8 +2193,50 @@ pub(super) fn emit_admitted_fire(
     // Phobos TechnoClass_FireAt_BeforeTruelyFire (0x6FDDC0): an admitted shot
     // counts towards DiscardOn.Firing.Count, including the branches below
     // that launch no bullet.
-    #[cfg(feature = "phobos")]
     record_phobos_attach_firing(&mut world.substrate.entities, snap.stable_id, rules);
+    // Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`Hooks.Firing.cpp:761`):
+    // the fired weapon's own AttachEffects list reaches the shot's target
+    // after the firing-count hook and before the limpet/suicide branches.
+    if let TargetKind::Entity(target) = snap.target
+        && !weapon.attach_effect.is_empty()
+    {
+        let warhead_ref = world.interner.intern(&selected.warhead.id);
+        let detonations = crate::sim::attach_effect::apply_weapon_attach_effects(
+            target,
+            weapon,
+            Some(snap.stable_id),
+            Some(snap.owner),
+            Some(warhead_ref),
+            rules,
+            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+                object_placement_scope_depth: world.object_placement_scope_depth(),
+                substrate: &mut world.substrate,
+                interner: &mut world.interner,
+                building_upgrade_art_names: &world.building_upgrade_art_names,
+                terrain_objects: &mut world.terrain_objects,
+                ore_growth_config: &world.ore_growth_config,
+                ore_growth_state: &mut world.ore_growth_state,
+                houses: &world.houses,
+                session: &world.session,
+                rng: &mut world.scenario_rng,
+                native_unique_ids: &mut world.native_unique_ids,
+                fog: &mut world.fog,
+                lifecycle_test_events: &mut world.lifecycle_test_events,
+                sounds: &mut world.sound_events,
+                projectiles: &mut world.projectiles,
+                waves: &mut world.waves,
+                expiry_listeners: &mut world.expiry_listeners,
+                resolved_terrain: &mut world.map.resolved_terrain,
+                shared_cell_dummy: &world.map.shared_cell_dummy,
+                overlay_grid: &mut world.map.overlay_grid,
+                smudge_grid_slot: &mut world.map.smudge_grid,
+                dirty_cells: &mut world.dirty_cells,
+                power_states: &world.power_states,
+                alpha_shapes: &mut world.alpha_shapes,
+            },
+        );
+        world.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
+    }
     // Firestorm 2.0 `TechnoClass::Fire_At @ 0x006301A0` takes a Tiberian Sun
     // limpet shot (`LimpetFactor=`) before any other work, returning NULL
     // (`sim::limpet`). gamemd has no such arm; it is here, past FireAt's
@@ -4556,7 +4605,7 @@ mod fire_once_tests;
 mod latched_choice_tests;
 
 #[path = "latched_choice.rs"]
-mod latched_choice;
+pub(super) mod latched_choice;
 #[cfg(test)]
 use latched_choice::{LatchedChoices, count_latched_skips};
 use latched_choice::{selection_is_quiet, skips_latched_choice};

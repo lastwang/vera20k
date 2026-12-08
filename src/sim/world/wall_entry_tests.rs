@@ -132,7 +132,7 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -693,6 +693,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                             .get(1376)
                             .unwrap()
                             .rocking
+                            .as_ref()
                             .map_or(0, |r| r.native_bits()[3]),
                         0,
                         "recoil follows sound/damage"
@@ -1413,7 +1414,7 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         {
             crossed_before_callback = true;
         }
-        if let Some(rocking) = actor.rocking {
+        if let Some(ref rocking) = actor.rocking {
             tilted |= rocking.native_bits()[3] & 0x8000_0000 != 0;
         }
         for (index, &(x, y)) in cells.iter().enumerate() {

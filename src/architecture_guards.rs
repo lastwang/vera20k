@@ -356,8 +356,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
     );
 }
 
-/// vera20k-core's modules: the engine, whose results every peer and
-/// platform must share.
+/// The engine's modules (vera20k-core and the crates split from it: util,
+/// assets, rules and map), whose results every peer and platform must share.
 const ENGINE: &[&str] = &[
     "assets/",
     "map/",
@@ -2865,7 +2865,12 @@ fn composition_root_slots_are_owner_types() {
              so the slot opens nothing that was closed",
         ),
         ("Simulation", "debug_tools", GATED),
-        ("Simulation", "reflected_warhead", GATED),
+        (
+            "Simulation",
+            "reflected_warhead",
+            "one optional interned warhead id (`Option<InternedId>`), written and consumed only \
+             by `sim::combat` while a Phobos AttachEffect reflect detonation runs",
+        ),
         ("Simulation", "receiver_fixture", GATED),
         ("Simulation", "bale_events", GATED),
         ("Simulation", "bunker_wall_events", GATED),
@@ -3343,6 +3348,21 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("util/synced.rs", "get_mut", SHARED),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
+        (
+            "util/dense_id_map.rs",
+            "get_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "util/dense_id_map.rs",
+            "iter_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "util/dense_id_map.rs",
+            "values_mut",
+            "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
         ("util/sparse.rs", "deref_mut", SPARSE),
         (
             "util/sync.rs",

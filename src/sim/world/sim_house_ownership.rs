@@ -26,7 +26,6 @@ use crate::sim::ares_tiberium_storage::ares_storage_removed_from_game;
 use crate::sim::ares_transports::ares_kick_out_hospital_armory;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
 use crate::sim::bounty::flush_bounty_display;
 use crate::sim::building_art::enable_building_after_owner_change;
@@ -80,10 +79,13 @@ impl Simulation {
 
 /// `HouseClass::IsControlledByHuman @ 0x0050B730` for `owner`'s house;
 /// false for an owner without one.
+#[inline]
 pub fn owner_is_human(session: &ScenarioSession, houses: &Houses, owner: InternedId) -> bool {
-    houses
-        .get(&owner)
-        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()))
+    let policy = session.rule_policy();
+    houses.any_human_controlled(policy)
+        && houses
+            .get(&owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy))
 }
 
 /// `BuildingClass::OnConstructionComplete`'s self-heal grant
@@ -1425,10 +1427,10 @@ impl Simulation {
             UninitContext::new(rules).with_effects(effects),
         );
         self.substrate.entities.change_owner(stable_id, new_owner);
-        #[cfg(feature = "phobos")]
         phobos_attach_effects_on_owner_change(
             &mut self.substrate.entities,
             &self.session,
+            &self.interner,
             &self.houses,
             stable_id,
             old_owner,

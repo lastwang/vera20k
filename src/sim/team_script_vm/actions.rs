@@ -290,6 +290,7 @@ impl Simulation {
             team.cursor = team.cursor.wrapping_add(1);
             let cursor = team.cursor;
             let members: Vec<u64> = team.members().collect();
+            let was_empty = members.is_empty();
             let keep_archive = team
                 .team_type_id
                 .and_then(|id| vm.team_type_ini.get(&id))
@@ -311,18 +312,10 @@ impl Simulation {
                 }
             }
             if (cursor as u32) >= count {
-                destroy_team(
-                    &mut self.substrate,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &mut self.team_script_vm,
-                    &self.houses,
-                    &mut self.trigger_runtime,
-                    team_id,
-                    rules,
-                );
+                destroy_team(&mut self.substrate, &self.session, &self.object_placement_scope, &mut self.team_script_vm, &self.houses, &mut self.trigger_runtime, team_id, rules);
+                let had_follow_ups = !self.substrate.call_follow_ups.is_empty();
                 self.apply_call_follow_ups(rules, frame_effects);
-                return true;
+                return !was_empty || had_follow_ups;
             }
             team_assign_mission_target(
                 self.playfield_bounds(),
@@ -1877,9 +1870,16 @@ pub(crate) fn member_team_is_moving_outside_playfield(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     member: u64,
 ) -> bool {
-    teams.member_team.get(&member).is_some_and(|&team| {
-        team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, team)
-    })
+    teams
+        .member_action3_waypoint(member)
+        .and_then(|index| session.waypoint_cell(index))
+        .is_some_and(|(x, y)| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(x), i32::from(y)),
+                playfield_bounds,
+                terrain,
+            )
+        })
 }
 
 impl Simulation {
@@ -1943,7 +1943,7 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
+                    &self.substrate.entities, &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
