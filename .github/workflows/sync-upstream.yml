@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Sync upstream main
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
           gh repo sync lastwang/vera20k \
             --source YuriPlanet/vera20k \
