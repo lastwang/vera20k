@@ -1031,7 +1031,7 @@ pub struct ScenarioSession {
     /// Scenario+34A8. Execute87 stores the literal low byte at6DDBE1;
     /// Basic's bool reader normalizes only when it actually reads a value.
     /// gamemd has no reader; the Firestorm ice chain's Grow and Solidify
-    /// read it (Firestorm 2.0 Scenario+0x1D84, docs/ts-ice.md).
+    /// read it (Firestorm 2.0 Scenario+0x1D84, docs/en/ts-ice.md).
     ice_growth: u8,
     /// Scenario34A7. Native Veinhole74D80A reads this byte; that separate
     /// TS mechanism is not ported. Do not fabricate growth from this switch.
@@ -1046,8 +1046,9 @@ pub struct ScenarioSession {
     harvester_immune: bool,
     /// Scenario+11E0: a computer slot has a team. Cleared at `0x00683A3A`;
     /// `Create_Houses` sets it for a computer slot whose team (`+0x60`) is
-    /// not -1 (`0x006881F5..0x00688209`). Computer_Paranoid is its only
-    /// reader (`0x0050166D`).
+    /// not -1 (`0x006881F5..0x00688209`). Computer_Paranoid reads it
+    /// (`0x0050166D`), and VERA's RA2 Mode enemy search, which then passes
+    /// the computer's allies (`house_strategy::pick_enemy`).
     computer_slot_has_team: bool,
     /// `[0xB779C4]`: OnGameStart's copy of the WOL channel's tournament
     /// value `+0x14`, or 2 in a clan room (`0x007A7D0E..0x007A7D49`). Its
@@ -1076,6 +1077,11 @@ pub struct ScenarioSession {
     /// private, saved table rather than maintaining subsystem copies. Omitted
     /// slots retain the native zero coordinate.
     waypoints: BTreeMap<u32, (i16, i16)>,
+    /// Each cell's lowest defined waypoint ([`Self::waypoint_at`]), derived
+    /// from `waypoints` on first use. Not saved: a load rebuilds it, and
+    /// `install_waypoints` resets it.
+    #[serde(skip)]
+    waypoint_cells: std::sync::OnceLock<BTreeMap<(i16, i16), u32>>,
     /// Start waypoint index -> owning house, filled during launch application
     /// (after the random-assignment draws), before tick 0.
     start_slot_houses: BTreeMap<u32, InternedId>,
@@ -1099,7 +1105,7 @@ pub struct ScenarioSession {
     /// Scenario+1224/+122C, restarted before RegrowFog by
     /// LogicClass::AI55B2DF..55B326. Save/load retains its frame anchor.
     fog_regrow_timer: CdTimer,
-    /// The Firestorm ice growth timer (docs/ts-ice.md), Firestorm 2.0
+    /// The Firestorm ice growth timer (docs/en/ts-ice.md), Firestorm 2.0
     /// Scenario+0x7D4/+0x7DC, restarted by LogicClass::AI 0x506f06..0x506f20
     /// before Grow. None until a map that runs ice first polls it: the
     /// Firestorm constructor (0x5daaf0..0x5daafb) leaves it started at its
@@ -1143,7 +1149,7 @@ pub(crate) struct LocalViewIdentity {
     /// otherwise, when its sender is its current House's index. Local
     /// identity, like `current_house`.
     pub(crate) shared_house_source: Option<i8>,
-    /// VERA watching (docs/Networking.md "Watching"): this process watches
+    /// VERA watching (docs/en/Networking.md "Watching"): this process watches
     /// the match and sends no command records, so no record's sender is its
     /// own, not even the followed player's. Local identity, like
     /// `current_house`, outside the shared hash.
@@ -1153,6 +1159,9 @@ pub(crate) struct LocalViewIdentity {
     /// while its world keeps the House it last followed. Local identity, like
     /// the current House, outside the shared hash.
     pub(crate) observer_sidebar: bool,
+    /// Full-map presentation of a replay opened by the game shell.
+    #[serde(skip)]
+    replay_observer: bool,
 }
 
 impl ScenarioSession {
@@ -1244,6 +1253,34 @@ impl ScenarioSession {
             }
     }
 
+    /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]):
+    /// `Some(n)` lets an object take each upgrade crate up to `n` times;
+    /// `None` plays gamemd's own arms, once. As No Harvester Auto-Attack, a
+    /// match plays it only where it plays its room's options. With Extra
+    /// Upgrade Crates on, every upgrade crate counts (at least once), since
+    /// the HP crate shares the Armor crate's multiplier.
+    pub const fn upgrade_crate_limit(&self) -> Option<u16> {
+        // A room's or save's value plays clamped, as the menu admits it.
+        let limit = crate::sim::game_options::admitted_upgrade_crate_limit(
+            self.game_options.upgrade_crate_limit as i64,
+        );
+        if !self.rule_policy.uses_room_options() {
+            None
+        } else if limit > 1 {
+            Some(limit)
+        } else if self.game_options.extra_upgrade_crates {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]),
+    /// played only where the match plays its room's options.
+    pub const fn extra_upgrade_crates(&self) -> bool {
+        self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
+    }
+
     pub const fn lighting(&self) -> &ScenarioLightingState {
         &self.lighting
     }
@@ -1268,10 +1305,10 @@ impl ScenarioSession {
     }
 
     /// `[Map] Size` width plus height past the original engine's 512 limit, so
-    /// only VERA's map extension reads it ([docs/map-format.md]). The session
+    /// only VERA's map extension reads it ([docs/en/map-format.md]). The session
     /// stores that sum as the canonical cell-array extent, not the raw axis.
     ///
-    /// [docs/map-format.md]: ../../docs/map-format.md
+    /// [docs/en/map-format.md]: ../../docs/en/map-format.md
     pub const fn map_exceeds_original_size(&self) -> bool {
         self.map_width > 512
     }
@@ -1521,8 +1558,18 @@ impl ScenarioSession {
     pub const fn game_mode(&self) -> ScenarioGameMode {
         self.game_mode
     }
+    /// GameMode 4's exact legacy gate for Make_Ally's live tail, kept at the
+    /// session boundary instead of a second raw-mode read in its caller.
+    pub(crate) const fn is_wol_game_mode(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Wol)
+    }
     pub const fn execution_topology(&self) -> ExecutionTopology {
         self.game_mode.execution_topology()
+    }
+
+    /// A fullscreen trigger movie can suspend only the local campaign session.
+    pub(crate) const fn can_suspend_for_campaign_movie(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
     }
 
     /// The original campaign uses PlayerPtr discovery for local physics.
@@ -1603,10 +1650,12 @@ impl ScenarioSession {
     }
 
     pub(crate) fn has_stock_rule_policy(&self) -> bool {
+        // Both generations of the Brutal commander can play a stock session.
         self.rule_policy
             == self
                 .game_mode
                 .stock_rule_policy(self.multiplayer_mode_class)
+                .with_vera_commander_player_rules(self.rule_policy.vera_commander_player_rules())
     }
 
     pub fn install_network_timing(&mut self, max_ahead_frames: i32) {
@@ -1856,6 +1905,19 @@ impl ScenarioSession {
         self.view.observer_sidebar = shown;
     }
 
+    /// Whether the app is showing this replay through its observer view.
+    pub fn replay_observer(&self) -> bool {
+        self.view.replay_observer
+    }
+
+    pub(crate) fn enter_replay_observer_view(&mut self) {
+        self.view.replay_observer = true;
+    }
+
+    pub(crate) fn leave_replay_observer_view(&mut self) {
+        self.view.replay_observer = false;
+    }
+
     /// Retire the existing admitted timing row at a shared EXIT/REMOVEPLAYER
     /// tail. Local transport loss alone must not change shared timing state.
     pub(crate) fn retire_network_command_source(&mut self, house: i8) {
@@ -1936,7 +1998,12 @@ impl ScenarioSession {
             let use_stock = self.has_stock_rule_policy();
             self.multiplayer_mode_class = Some(class);
             if use_stock {
-                self.rule_policy = self.game_mode.stock_rule_policy(Some(class));
+                self.rule_policy = self
+                    .game_mode
+                    .stock_rule_policy(Some(class))
+                    .with_vera_commander_player_rules(
+                        self.rule_policy.vera_commander_player_rules(),
+                    );
             }
         }
         self.observers = observers;
@@ -1952,6 +2019,28 @@ impl ScenarioSession {
                 (index < crate::map::waypoints::WAYPOINT_SLOT_COUNT)
                     .then_some((index, (waypoint.rx as i16, waypoint.ry as i16)))
             }));
+        self.waypoint_cells = std::sync::OnceLock::new();
+    }
+
+    /// The lowest defined waypoint ([`Self::waypoint_is_valid`]) on `cell`,
+    /// from an index of the waypoint table built on first use, so a read
+    /// costs one lookup however many waypoint slots there are.
+    pub(crate) fn waypoint_at(&self, cell: (i16, i16)) -> Option<u32> {
+        self.waypoint_cells
+            .get_or_init(|| {
+                let mut cells = BTreeMap::new();
+                for (&index, &at) in self
+                    .waypoints
+                    .range(..crate::map::waypoints::WAYPOINT_SLOT_COUNT)
+                {
+                    if at != (0, 0) {
+                        cells.entry(at).or_insert(index);
+                    }
+                }
+                cells
+            })
+            .get(&cell)
+            .copied()
     }
 
     /// Scenario::GetWaypointCoords68BCC0 copies the packed signed words. An
@@ -2445,6 +2534,13 @@ impl ScenarioSession {
         if opts.no_harvester_auto_attack {
             b"no-harvester-auto-attack-v1".hash(hasher);
         }
+        if opts.upgrade_crate_limit != 0 {
+            b"upgrade-crate-limit-v1".hash(hasher);
+            opts.upgrade_crate_limit.hash(hasher);
+        }
+        if opts.extra_upgrade_crates {
+            b"extra-upgrade-crates-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's
@@ -2555,6 +2651,7 @@ impl ScenarioSession {
             map_height: desc.map_height,
             mp_start_waypoints: desc.mp_start_waypoints.clone(),
             waypoints: BTreeMap::new(),
+            waypoint_cells: std::sync::OnceLock::new(),
             start_slot_houses: BTreeMap::new(),
             victory_requested: false,
             defeat_requested: false,
@@ -2698,7 +2795,7 @@ mod tests {
             sim.session.install_current_house(Some(current));
             let hash = sim.state_hash();
             let bytes = serde_json::to_vec(&sim.session).unwrap();
-            *sim.session = serde_json::from_slice(&bytes).unwrap();
+            sim.session = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(sim.session.campaign_mission_counter(), Some(7));
             assert_eq!(sim.session.current_house(), Some(current));
             assert_eq!(sim.state_hash(), hash);
@@ -2804,7 +2901,7 @@ mod tests {
                 ..Default::default()
             });
             // This synthetic fixture omits the production native Rules prefix.
-            *sim.native_unique_ids =
+            sim.native_unique_ids =
                 Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
             crate::sim::arena_fixture::flat_ground(&mut sim, rules);
             let entity = MapEntity {
@@ -2929,7 +3026,7 @@ mod tests {
 
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // waypoint persistence after the independent hash-sensitivity check.
-        *a.scenario_rng = crate::sim::rng::SimRng::new(0);
+        a.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&a, 1, 2, "wp", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("snapshot load")
@@ -2987,7 +3084,7 @@ mod tests {
         assert_eq!(inert.state_hash(), ordinary.state_hash());
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // no-damage persistence after the independent hash-sensitivity check.
-        *inert.scenario_rng = crate::sim::rng::SimRng::new(0);
+        inert.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&inert, 1, 2, "inert.map", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("v61 inert snapshot")
@@ -3023,7 +3120,7 @@ mod tests {
         assert_ne!(forced.state_hash(), grows_only.state_hash());
         assert_ne!(clear.state_hash(), grows_only.state_hash());
 
-        *forced.scenario_rng = crate::sim::rng::SimRng::new(0);
+        forced.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&forced, 1, 2, "skirmish.map", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("snapshot load")
@@ -3054,7 +3151,7 @@ mod tests {
 
         // Native in-scenario load restarts Scenario RNG from Seed0; isolate
         // the bit's persistence after the independent hash check.
-        *immune.scenario_rng = crate::sim::rng::SimRng::new(0);
+        immune.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = crate::sim::snapshot::GameSnapshot::save(&immune, 1, 2, "truce.map", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .expect("snapshot load")

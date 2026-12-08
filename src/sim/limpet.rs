@@ -1,4 +1,4 @@
-//! Tiberian Sun limpets (docs/ts-limpets.md), ported from Firestorm 2.0
+//! Tiberian Sun limpets (docs/en/ts-limpets.md), ported from Firestorm 2.0
 //! GAME.EXE; gamemd has none of this code. A shot whose warhead has a
 //! nonzero `LimpetFactor=` attaches its firer's house to the target instead
 //! of launching a bullet, and the firer is deleted. A limpeted vehicle moves
@@ -245,7 +245,7 @@ pub(crate) fn max_speed(entity: &GameEntity, type_speed: i32) -> i32 {
 /// Set_ROT` pair on the firer's own facings (`0x00630267..0x006302AE`),
 /// dead because the firer is deleted, the debug log line
 /// (`0x00630310`), and TEvent 55 (`0x006302F8`), whose number is a
-/// different gamemd event (docs/ts-limpets.md).
+/// different gamemd event (docs/en/ts-limpets.md).
 pub(crate) fn limpet_fire_at(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -403,10 +403,10 @@ pub(crate) fn wrap_drone_stage(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return;
     };
-    if entity.native_stage().value() < 10
+    if entities.stage_at(slot).value() < 10
         || entity.category() != crate::map::entities::EntityCategory::Unit
         || !interner
             .object_type(entity.type_ref(), rules)
@@ -414,9 +414,7 @@ pub(crate) fn wrap_drone_stage(
     {
         return;
     }
-    if let Some(entity) = entities.get_mut(id) {
-        entity.set_native_stage_value(0);
-    }
+    entities.set_native_stage_value(id, 0);
 }
 
 /// Change `id`'s limpets between a release and a reveal of its sight, so

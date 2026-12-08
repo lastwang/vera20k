@@ -1,4 +1,4 @@
-//! VERA watching (docs/Networking.md "Watching"): a watcher's world plays the
+//! VERA watching (docs/en/Networking.md "Watching"): a watcher's world plays the
 //! match in the followed player's seat, sends nothing, and can follow another
 //! player or show the observer's sidebar (`Simulation::install_watcher`,
 //! `Simulation::follow_house`, `Simulation::observe`).
@@ -254,7 +254,7 @@ fn the_followed_players_own_records_are_another_games() {
             .lifecycle_outputs
             .contains(&LifecycleOutput::OptionsRequested)
     );
-    assert!(!*sim.quit_requested, "the watch goes on");
+    assert!(!sim.quit_requested, "the watch goes on");
     let house = sim.houses.get(&ann).unwrap();
     assert!(
         house.is_to_die() || house.has_lost(),

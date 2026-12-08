@@ -84,8 +84,6 @@ pub(crate) enum StatusOrigin {
 }
 
 impl StatusOrigin {
-    const ALL: [Self; 4] = [Self::ModModule, Self::MapModule, Self::ModIni, Self::MapIni];
-
     fn gui(self) -> Origin {
         Origin::External(self as u16)
     }
@@ -214,6 +212,11 @@ impl ModuleStatus {
     /// The native families hidden for the match (`hide::*`).
     pub(crate) fn hidden(&self) -> u8 {
         self.hides.iter().fold(0, |all, (_, _, bits)| all | bits)
+    }
+
+    /// Every picture the templates name.
+    pub(crate) fn art_names(&self) -> impl Iterator<Item = &str> {
+        self.arts.iter().map(String::as_str)
     }
 
     pub(crate) fn art_name(&self, art: ArtId) -> Option<&str> {

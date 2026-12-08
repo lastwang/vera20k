@@ -34,6 +34,7 @@ pub(crate) use discovery::discover_techno;
 pub(crate) use discovery::install_watcher;
 pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;
+pub(crate) use discovery::player_discovery_is_noop;
 pub(crate) use discovery::shared_owned_by_current_house;
 pub(crate) use discovery::techno_discovered_by_viewer;
 pub(crate) use discovery::update_techno_discovery_from_shroud;
@@ -63,8 +64,11 @@ pub(crate) use logic_objects::reveal_voxel_anim;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::unregister_live_object;
 pub(crate) use logic_objects::unregister_non_entity_object;
+pub(crate) use placement::MarkPut;
 pub(crate) use placement::base_reservation_house_index;
+pub(crate) use placement::begin_mark_entity_put;
 pub(crate) use placement::drop_as_bomb;
+pub(crate) use placement::mark_building_cell_put;
 pub(crate) use placement::mark_entity_put_leaving_discovery;
 pub(crate) use placement::unmark_entity_remove;
 pub(in crate::sim::world) use pointer_expiry::announce_detach_all;
@@ -471,6 +475,7 @@ pub struct UninitContext<'a> {
     terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     requested_facing: Option<u8>,
+    limbo_game_active: bool,
     effects: FrameEffects<'a>,
 }
 
@@ -482,6 +487,7 @@ impl<'a> UninitContext<'a> {
             terrain: None,
             rules,
             requested_facing: None,
+            limbo_game_active: true,
             effects: FrameEffects::empty(),
         }
     }
@@ -497,6 +503,7 @@ impl<'a> UninitContext<'a> {
             terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
+            limbo_game_active: self.limbo_game_active,
             effects: effects.reborrow(),
         }
     }
@@ -511,6 +518,7 @@ impl<'a> UninitContext<'a> {
             terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
+            limbo_game_active: self.limbo_game_active,
             effects: self.effects.reborrow(),
         }
     }
@@ -703,14 +711,14 @@ impl Simulation {
     /// ([`Self::spawn_object`]), whose buildings stand like a map's. Native's
     /// other readers of the byte keep the clear byte's answer.
     pub(crate) fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
-        let saved = std::mem::replace(&mut *self.buildup_bypass, true);
+        let saved = std::mem::replace(&mut self.buildup_bypass, true);
         let result = operation(self);
-        *self.buildup_bypass = saved;
+        self.buildup_bypass = saved;
         result
     }
 
     pub(crate) fn buildup_bypass_active(&self) -> bool {
-        *self.buildup_bypass
+        self.buildup_bypass
     }
 }
 

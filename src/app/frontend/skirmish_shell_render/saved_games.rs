@@ -4,8 +4,12 @@
 //! the active-game parent and button art; outside, the seed browser over
 //! `0x105`, VERA's Setups page and Single Player's Load `0xB7`.
 
-use super::gui_paint::{ButtonArt, CellRow, GuiStyle, paint_gui_into};
-use super::in_game_shell::{InGamePaint, render_in_game_shell_frame};
+use super::gui_paint::{
+    ButtonArt, CellRow, GuiStyle, TextLook, in_game_status_text, paint_gui_into,
+};
+use super::in_game_shell::{
+    InGamePaint, ShellFrameArt, ShellFrameCursor, ShellFrameOverlay, render_shell_frame,
+};
 use super::shell_box::{BoxLook, push_skirmish_box, skirmish_parts};
 use super::{SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
@@ -30,7 +34,7 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::saved_games::saved_game_layout;
 use crate::ui::sidebar::SidebarTheme;
 use crate::ui::skirmish_shell::saved_seed_browser::{
-    ACTION, BACK, BROWSER_DIALOG, CONVERT, LIST, PROMPT, PROMPT_DIALOG, TITLE,
+    ACTION, BACK, BROWSER_DIALOG, CONVERT, DELETE, LIST, PROMPT, PROMPT_DIALOG, TITLE,
 };
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedLayout, SavedSeedMode};
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
@@ -118,6 +122,7 @@ pub(crate) fn paint_saved_browser<I>(
     };
     let style = GuiStyle {
         buttons,
+        in_game_menu: buttons == ButtonArt::Host,
         text_of: Some(&text_of),
         cells_of: Some(&cells),
         caret_of: Some(&caret),
@@ -254,6 +259,7 @@ pub(crate) fn render_saved_game_shell<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
+    let mut overlay = ShellFrameOverlay::default();
     let frame = {
         let mut paint = InGamePaint::new(
             platform,
@@ -310,18 +316,35 @@ pub(crate) fn render_saved_game_shell<R>(
             .filter(|b| b.is_naming_conversion())
             .and_then(SavedSeedBrowserState::hovered_help)
         {
-            paint
-                .texts
-                .push(crate::render::shell_text::draw_in_rect_scaled(
+            let label = strings.text(key);
+            let depth = super::SHELL_CONTROL_TEXT_DEPTH;
+            let help = if bit_font.uses_noto() {
+                let look = TextLook {
+                    align: ShellAlign::NONE,
+                    glyph: 1.0,
+                    rgb: SHELL_LABEL_TEXT_RGB,
+                };
+                in_game_status_text(
                     bit_font,
-                    &strings.text(key),
+                    &label,
+                    paint.shell.layout.closed_status_strip(),
+                    look,
+                    depth,
+                    None,
+                )
+            } else {
+                crate::render::shell_text::draw_in_rect_scaled(
+                    bit_font,
+                    &label,
                     crate::render::shell_text::TextRect::of(layout.blank),
                     SHELL_LABEL_TEXT_RGB,
                     ShellAlign::NONE,
                     [0.0, 0.0],
-                    super::SHELL_CONTROL_TEXT_DEPTH,
+                    depth,
                     1.0,
-                ));
+                )
+            };
+            paint.texts.push(help);
         }
         // Action, Convert and Back from their nodes on the side's type-2 art.
         // They keep the pushed look while they hold the press, on the pointer
@@ -334,6 +357,7 @@ pub(crate) fn render_saved_game_shell<R>(
                     Some(strings.label(key, fallback))
                 }
                 CONVERT => Some(strings.label("VERA:ConvertSave", "Convert")),
+                DELETE => Some(strings.label("GUI:Delete", "Delete")),
                 BACK => Some(strings.label("GUI:Back", "Back")),
                 _ => None,
             }
@@ -342,13 +366,14 @@ pub(crate) fn render_saved_game_shell<R>(
             match u16::try_from(id).ok()? {
                 ACTION => Some(browser.action_enabled()),
                 CONVERT => Some(browser.convert_enabled()),
+                DELETE => Some(browser.selected_saved().is_some()),
                 BACK => Some(true),
                 _ => None,
             }
         };
         let pressed_of = |id: i32| -> Option<bool> {
             let id = u16::try_from(id).ok()?;
-            matches!(id, ACTION | CONVERT | BACK)
+            matches!(id, ACTION | CONVERT | DELETE | BACK)
                 .then(|| browser.prompt.is_none() && browser.pressed(id))
         };
         let style = GuiStyle {
@@ -373,7 +398,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 strings,
                 browser.ui.gui(),
                 root,
-                &[ACTION, CONVERT, BACK],
+                &[ACTION, CONVERT, DELETE, BACK],
                 style,
             );
         }
@@ -383,8 +408,8 @@ pub(crate) fn render_saved_game_shell<R>(
         let prompt_side = (crate::util::ra2_launch::enabled()
             && matches!(browser.mode, SavedSeedMode::Save | SavedSeedMode::Delete))
         .then_some(paint.theme);
-        // The box's clipping excludes all underlying text, the active-game
-        // title and column labels included.
+        // The box goes over all browser controls and texts in the shell
+        // overlay, as `seed_browser_paint` does.
         push_saved_browser_box(
             ime,
             bit_font,
@@ -400,12 +425,12 @@ pub(crate) fn render_saved_game_shell<R>(
             &layout,
             browser,
             prompt_side,
-            &mut paint.controls,
-            &mut paint.texts,
+            &mut overlay.controls,
+            &mut overlay.texts,
         );
         paint.finish("Active Saved Game Browser")
     };
-    render_in_game_shell_frame(
+    render_shell_frame(
         platform,
         renderer,
         shell_art,
@@ -421,5 +446,8 @@ pub(crate) fn render_saved_game_shell<R>(
         encoder,
         destination,
         frame,
+        ShellFrameArt::Sidebar,
+        overlay,
+        ShellFrameCursor::Visible,
     )
 }

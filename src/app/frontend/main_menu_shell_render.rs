@@ -178,7 +178,7 @@ enum MainMenuCover {
     /// The empty shell backdrop: shuttered column, no statics, no movie.
     Backdrop,
     /// VERA: the backdrop of an external network launch that is joining its
-    /// match (docs/spawn.md), with a connecting notice on the status line.
+    /// match (docs/en/spawn.md), with a connecting notice on the status line.
     /// gamemd has no such launch; buttons that could not be pressed made the
     /// wait look frozen.
     Joining,
@@ -770,7 +770,12 @@ pub(crate) fn render_main_menu_shell<R>(
     };
     // Either slide leaves the heading blank.
     let title_window = if matches!(slide, MainMenuSlide::Steady) {
-        frontend.shell_page_title.paint(Instant::now())
+        let heading = main_menu_title_text(strings);
+        crate::app::frontend::menu_page_render::paint_shell_page_title(
+            &mut frontend.shell_page_title,
+            &heading,
+            Instant::now(),
+        )
     } else {
         None
     };
@@ -1141,7 +1146,9 @@ fn build_shell_message_box_overlay(
     let message_box = frontend.shell_message_box.as_ref()?;
     let atlas = shell_art.skirmish_chrome()?;
     // VERA's own boxes pick their art: the Esc menu the Allied eagle, the
-    // updater's Red Alert 2's. The others draw gamemd's.
+    // updater's Red Alert 2's. The others draw gamemd's neutral art, which in
+    // RA2 Mode is Red Alert 2's own: Red Alert 2 draws every shell message box,
+    // its exit confirmation too, over `PUDLGBGN.SHP` with `DIALOG.PAL`.
     let background = match message_box.purpose {
         ShellMessageBoxPurpose::ShellMenu(_) => {
             atlas.mode_two_dialog_background(Some(crate::ui::sidebar::SidebarTheme::Allied))
@@ -1164,18 +1171,6 @@ fn build_shell_message_box_overlay(
         | ShellMessageBoxPurpose::ModFiles(_) => atlas.ra2_dialog_background,
         _ => None,
     }
-    .or_else(|| {
-        // Original RA2 draws every shell message box (including the
-        // "Are you sure you want to exit Red Alert 2?" confirmation) over
-        // `PUDLGBGN.SHP` tinted with `DIALOG.PAL`, both in `ra2.mix ->
-        // local.mix`. The stock slot above is gamemd's `DIALOGN.PAL` art.
-        // Prefer RA2's own dialog art so -ra2 boxes don't look like YR.
-        if crate::util::ra2_launch::enabled() {
-            atlas.ra2_dialog_background
-        } else {
-            None
-        }
-    })
     .or_else(|| atlas.mode_two_dialog_background(None));
     let shell_box = &message_box.shell_box;
     let controller = dialogs;
@@ -1448,7 +1443,7 @@ mod tests {
 
     #[test]
     fn external_launch_wait_covers_the_menu_controls() {
-        // docs/spawn.md: a joining network launch takes no shell input, so it
+        // docs/en/spawn.md: a joining network launch takes no shell input, so it
         // must not paint the live buttons; it names what it waits for.
         assert_eq!(
             MainMenuCover::new(false, Some(ExternalMenuWait::Joining)),

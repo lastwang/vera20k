@@ -488,6 +488,19 @@ pub(crate) fn movie_list_layout(
     )
 }
 
+pub(crate) fn replays_layout(
+    gpu: &GpuContext,
+    wide: bool,
+) -> movies_credits_shell::MovieListLayout {
+    let page = &crate::ui::replays_shell::PAGE;
+    pick_wide(
+        gpu,
+        wide,
+        |w, h| movies_credits_shell::compute_wide_list_layout(page, w, h),
+        |w, h| movies_credits_shell::compute_list_layout(page, w, h),
+    )
+}
+
 /// VERA's Mods page, behind the Mods button of Options, for painting and for
 /// the pointer alike. `wide` is [`ShellLayout::wide`]; the page goes
 /// wide with Options.
@@ -537,7 +550,9 @@ pub(crate) fn launcher_options_layout(
         LauncherOptionsLayout::new(width, height, category)
     };
     let battle = crate::app::App::match_zoom_geometry(platform, &renderer.gpu, options_profile);
-    layout.with_battle_frame((battle.src_width, battle.src_height))
+    layout
+        .with_battle_frame((battle.src_width, battle.src_height))
+        .with_screen_density(platform.window.scale_factor())
 }
 
 /// The width a page's art set is keyed on. A fitted page maps from the

@@ -72,12 +72,12 @@ impl SimResources {
 pub struct SimRuntime {
     pub simulation: Simulation,
     /// Immutable once a match is loaded: the presentation copy of the world
-    /// holds them too (docs/sim-thread.md); writes go through
+    /// holds them too (docs/en/sim-thread.md); writes go through
     /// [`Self::resources_mut`].
     pub resources: std::sync::Arc<SimResources>,
 }
 
-// docs/sim-thread.md moves the runtime onto its own thread; it must stay Send.
+// docs/en/sim-thread.md moves the runtime onto its own thread; it must stay Send.
 const _: () = {
     const fn assert_send<T: Send>() {}
     assert_send::<SimRuntime>();
@@ -206,6 +206,19 @@ impl SimRuntime {
         self.simulation.dirty_cells.take_radar()
     }
 
+    pub fn has_radar_visibility_marks(&self) -> bool {
+        self.simulation.dirty_cells.has_radar_visibility()
+            || self.simulation.fog().has_radar_refreshes()
+    }
+
+    pub fn take_radar_visibility_marks(&mut self) -> crate::sim::dirty_cells::RadarVisibilityMarks {
+        let mut marks = self.simulation.dirty_cells.take_radar_visibility();
+        if self.simulation.fog.has_radar_refreshes() {
+            marks.add_refreshes(self.simulation.fog.take_radar_refreshes());
+        }
+        marks
+    }
+
     /// One Ordinary-lane frame for side binaries (parity-digest, sim-bench):
     /// the same bound-resource transaction as `advance_frame`, with the
     /// crate-private frame output discarded so no internal type goes public.
@@ -250,6 +263,25 @@ impl SimRuntime {
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
         self.simulation
             .resume_outcome_wait(&self.resources.rules, effects)
+    }
+
+    pub fn resume_after_trigger_movie(
+        &mut self,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        self.simulation
+            .resume_after_trigger_movie(&self.resources.rules, effects)
+    }
+
+    /// With the display lost, finish this frame before taking the recovery
+    /// save. Further movies in its action list return immediately.
+    pub fn finish_trigger_movie_for_recovery(
+        &mut self,
+    ) -> Result<(), crate::sim::world::FrameAdvanceError> {
+        if self.simulation.trigger_movie_waiting() {
+            self.resume_after_trigger_movie(&mut crate::sim::world::FrameEffects::empty())?;
+        }
+        Ok(())
     }
 
     /// Complete a frame suspended by a checksum modal, using the same bound
@@ -606,7 +638,7 @@ mod tests {
         let mut sim = Simulation::from_descriptor(&descriptor);
         // Isolate the actual map-read reservation/constructor continuation;
         // the normal app launch capture covers selected Rules/House prefixes.
-        *sim.native_unique_ids =
+        sim.native_unique_ids =
             Some(build_noncampaign_fresh_id_prefix(0, 0, 0, 0, 0, 0, 40, 40).into_cursor());
         crate::sim::native_identity::construct_native_map_tubes(
             &mut sim.native_unique_ids,
@@ -1103,7 +1135,7 @@ where
     // Keep this same grid and its Cell+122 history through post-map
     // finalization. Compatibility fixtures may have no overlays.
     if let Some(grid) = overlay_grid {
-        *sim.map.overlay_grid = Some(grid);
+        sim.map.overlay_grid = Some(grid);
     }
     // Wire the cliff/slope coefficients from [General] into the live World config;
     // it otherwise holds compiled vanilla defaults and never sees a modded INI.
@@ -1548,7 +1580,7 @@ where
 
     let final_terrain = terrain.clone();
     sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.map.overlay_grid = Some(overlay_grid);
+    sim.map.overlay_grid = Some(overlay_grid);
     install_bridge_runtime(&mut sim.map.bridge_state, bridge_state);
     Ok(final_terrain)
 }
@@ -1739,14 +1771,14 @@ fn finalization_keeps_populated_neighbor_counts() {
     let rules = SimResources::empty().rules;
     let roster = crate::map::houses::parse_house_roster(&map.ini, &[], Some(&rules));
     let mut sim = Simulation::new();
-    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+    sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
         8,
         8,
         (0..8)
             .flat_map(|y| (0..8).map(move |x| test_flat_cell(x, y)))
             .collect(),
     ));
-    *sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
+    sim.map.overlay_grid = Some(OverlayGrid::new(8, 8));
     sim.map
         .overlay_grid
         .as_mut()

@@ -86,6 +86,7 @@ use crate::sim::world::refresh_object_sight;
 use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::represented_player_maps;
 use crate::sim::world::techno_discovered_by_viewer;
+use crate::sim::world::unit_arrival_ice_start;
 use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::world::{
     FrameAdvanceError, FrameEffects, SimSoundEvent, Simulation, UninitContext,
@@ -171,20 +172,36 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
-        match self
+        let category = self
             .substrate
             .entities
             .get(id)
-            .map(|entity| entity.category())
-        {
+            .map(|entity| entity.category());
+        #[cfg(feature = "unit-ai-split")]
+        if category.is_some() && reason == PerCellReason::Arrival {
+            crate::sim::world::per_cell_profile::count_arrival();
+        }
+        match category {
             Some(EntityCategory::Unit) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _unit_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::UNIT,
+                );
                 self.unit_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
             Some(EntityCategory::Infantry) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _infantry_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::INFANTRY,
+                );
                 self.infantry_per_cell_process(id, reason, rules, registry, effects)
             }
             Some(_) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _foot_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::FOOT,
+                );
                 self.foot_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
@@ -648,9 +665,31 @@ impl Simulation {
         }
         // Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975 runs
         // the ice chain after its promotion: a heavy unit cracks or breaks
-        // the ice it arrives on (docs/ts-ice.md).
-        if reason == PerCellReason::Arrival {
-            self.unit_arrival_ice(id, rules, registry, effects);
+        // the ice it arrives on (docs/en/ts-ice.md).
+        // Test composite: `Simulation::unit_arrival_ice`.
+        if reason == PerCellReason::Arrival
+            && let Some(ice) = unit_arrival_ice_start(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.scenario_rng,
+                &mut self.sound_events,
+                &mut self.map,
+                self.session.binary_frame(),
+                id,
+                rules,
+            )
+        {
+            self.apply_call_follow_ups(rules, effects);
+            if ice.broke() {
+                crate::sim::world::begin_ice_sinking(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    id,
+                );
+                self.apply_call_follow_ups(rules, effects);
+            }
+            self.finish_explosion_ice(ice, rules, registry);
         }
         // 0x0073ACD7..0x0073ADC4: a harvester (or weeder) off Enter/Unload
         // drops a refinery (weeder) contact at every track end.
@@ -682,6 +721,7 @@ impl Simulation {
         if let (Some(cell), Some(registry)) = (entry_cell, registry) {
             unit_per_cell_overlay_crush(
                 self.playfield_bounds(),
+                &self.substrate.occupancy,
                 &mut self.substrate.entities,
                 &self.interner,
                 &self.session,
@@ -736,18 +776,21 @@ impl Simulation {
             if victim == id {
                 continue;
             }
-            let Some(crusher) = self.substrate.entities.get(id) else {
+            let Some((crusher_slot, crusher)) = self.substrate.entities.get_in_hot_slot(id) else {
                 return;
             };
+            let crusher_mover_facts = self.substrate.entities.mover_facts_at(crusher_slot);
             let coord = position_world_coord(&crusher.position);
             // `0x007418AA..0x007418DC`: the CrushSound plays at the
             // crusher's Location `[EDI+0x9C..0xA4]`.
             let crusher_location =
                 super::ground_pose::object_location(crusher, self.map.resolved_terrain.as_ref());
             let capability = super::bump_crush::CrushCapability::new(
-                crusher.mover_facts.regular_crusher(),
-                crusher.mover_facts.omni_crusher(),
+                crusher_mover_facts.regular_crusher(),
+                crusher_mover_facts.omni_crusher(),
             );
+            #[cfg(feature = "unit-ai-split")]
+            crate::sim::world::per_cell_profile::count_crush_test();
             if !super::bump_crush::crushes(
                 victim,
                 &self.substrate.entities,
@@ -882,6 +925,7 @@ fn ares_crush_damage(
 /// Controls: unit_per_cell_overlay.json and anytown_damage/fence_driveover.json.
 fn unit_per_cell_overlay_crush(
     playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -903,7 +947,6 @@ fn unit_per_cell_overlay_crush(
     registry: &OverlayTypeRegistry,
     effects: &mut FrameEffects<'_>,
 ) {
-    use crate::map::cell_index::NativeCellIdentity;
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::overlay_grid::WallPointerTarget;
 
@@ -929,13 +972,7 @@ fn unit_per_cell_overlay_crush(
     if !(flags.crushable || (flags.wall && object.movement_zone == MovementZone::CrusherAll)) {
         return;
     }
-    let target = match cell {
-        NativeCellIdentity::Real(index) => {
-            let c = &terrain.cells()[index];
-            WallPointerTarget::Real(c.rx, c.ry)
-        }
-        NativeCellIdentity::Dummy => WallPointerTarget::SharedDummy,
-    };
+    let target = WallPointerTarget::from_cell(terrain, cell);
     if let Some(sound) = flags.crush_sound.as_ref() {
         sounds.emit(crate::sim::world::SimSoundEvent::wall_crushed(
             rules.sound_name(sound),
@@ -963,6 +1000,12 @@ fn unit_per_cell_overlay_crush(
     }
     apply_wall_damage(
         playfield_bounds,
+        crate::sim::cell_kernel::WallBuildings {
+            occupancy,
+            entities,
+            interner,
+            rules,
+        },
         &mut *rng,
         &mut *zone_grid_slot,
         &mut *path_grid_slot,
@@ -1336,6 +1379,7 @@ fn unit_factory_post(
         binary_frame,
         owner,
         id,
+        rules.ra2(),
     ) else {
         if let Some(unit) = entities.get_mut(id) {
             unit.set_archive_target(None);
@@ -2381,6 +2425,10 @@ impl Simulation {
         if reason != PerCellReason::Arrival {
             return;
         }
+        #[cfg(feature = "unit-ai-split")]
+        let _foot_body_guard = crate::sim::world::per_cell_profile::Guard::new(
+            crate::sim::world::per_cell_profile::FOOT_BODY,
+        );
         // Ares 3.0 10049280 (hook 0x4D85E4): tiberium damage first; a Foot it
         // kills leaves the whole call (0x4D8F29), Techno tail included.
         let ares = rules.ares_form();
@@ -2842,7 +2890,7 @@ mod discovery_tests {
             .register(HouseState::new(player, 0, None, true, 0, 10));
         sim.houses
             .register(HouseState::new(enemy, 1, None, false, 0, 10));
-        *sim.fog = crate::sim::vision::FogState::new(32, 32);
+        sim.fog = crate::sim::vision::FogState::new(32, 32);
         let type_ref = sim.interner.intern("TEST");
         sim.substrate
             .entities

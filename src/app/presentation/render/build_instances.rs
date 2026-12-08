@@ -75,6 +75,9 @@ pub(super) struct WorldInstances {
     /// performance panel's Most CPU row (`RenderPhases::terrain`,
     /// `RenderPhases::objects`).
     pub spans: WorldSpans,
+    /// Per-frame particle presentation build counters (populated in `perf` builds).
+    #[cfg(feature = "perf")]
+    pub particle_build: instances::ParticleBuildStats,
 }
 
 /// Two parts of phase 1's time, measured inside `build_world_instances`.
@@ -360,7 +363,12 @@ pub(super) fn build_world_instances(
     let smudge = smudges.instances;
 
     let objects_started = Instant::now();
-    renderer.unit_frame.poses().borrow_mut().begin_frame();
+    {
+        let images = match_state.match_presentation.voxel_images.borrow();
+        let mut poses = renderer.unit_frame.poses().borrow_mut();
+        poses.release_dropped(images.generation(), || images.stale_pages().collect());
+        poses.begin_frame();
+    }
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer
@@ -541,6 +549,8 @@ pub(super) fn build_world_instances(
                 .is_some(),
             }
         });
+    #[cfg(feature = "perf")]
+    let mut particle_build = instances::ParticleBuildStats::default();
     if let Some(input) = display_inputs.as_ref() {
         // Prepare slot binding/light pieces without querying the shared FPS
         // latch. Each Anim's retained Display encounter admits and appends its
@@ -559,11 +569,16 @@ pub(super) fn build_world_instances(
             &mut prepared_building_anims,
             display_order,
         );
-        particle_draws = instances::build_display_effect_instances(
+        #[cfg(feature = "perf")]
+        let stats = Some(&mut particle_build);
+        #[cfg(not(feature = "perf"))]
+        let stats = None;
+        particle_draws = instances::build_display_effect_instances_with_stats(
             input,
             &mut planned_objects,
             display_order,
             prepared_building_anims,
+            stats,
         );
     }
 
@@ -637,7 +652,6 @@ pub(super) fn build_world_instances(
         let info_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::InfoLabel,
         );
-        #[cfg(feature = "phobos")]
         let digital_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::DigitalDisplay,
         );
@@ -721,7 +735,6 @@ pub(super) fn build_world_instances(
                 // Phobos DigitalDisplay: built here because the GAME.FNT atlas
                 // lives on the renderer; the value/position owner is
                 // presentation::digital_display.
-                #[cfg(feature = "phobos")]
                 if match_state.match_presentation.digital_display_enabled
                     && let Some(rules) = crate::app::shell_rules::active_rules(
                         rules_source,
@@ -752,7 +765,9 @@ pub(super) fn build_world_instances(
                         digital
                             .texts
                             .iter_mut()
-                            .flat_map(|text| text.rectangles.iter_mut().chain(text.text.iter_mut()))
+                            .flat_map(|(_, text)| {
+                                text.rectangles.iter_mut().chain(text.text.iter_mut())
+                            })
                             .chain(digital.shapes.iter_mut().map(|(_, shape)| shape)),
                         offset,
                     );
@@ -809,9 +824,19 @@ pub(super) fn build_world_instances(
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
             let rules = &rt.resources.rules;
-            let fog_of_war = sim.session().game_options().fog_of_war;
+            let fog_of_war = sim.session().game_options().fog_of_war
+                && !sim
+                    .houses()
+                    .get(&viewer)
+                    .is_some_and(|house| house.is_defeated());
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                instances::translucent_fog_conceals(sim, viewer, &entity.position, entity.owner())
+                instances::translucent_fog_conceals(
+                    sim,
+                    viewer,
+                    entity.stable_id(),
+                    &entity.position,
+                    entity.owner(),
+                )
             };
             let members = frame.display_members(sim);
             let trace = match_state
@@ -1011,6 +1036,8 @@ pub(super) fn build_world_instances(
             terrain: terrain_span,
             objects: objects_span,
         },
+        #[cfg(feature = "perf")]
+        particle_build,
     }
 }
 
@@ -1226,8 +1253,8 @@ pub(super) fn build_debug_instances(
 // Phase 3: Minimap + UI overlays
 // ---------------------------------------------------------------------------
 
-/// Update minimap unit dots for the current frame.
-pub(super) fn update_minimap(
+/// Prepare the surfaces and geometry for the sidebar's minimap instances.
+pub(super) fn prepare_minimap(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
@@ -1235,7 +1262,6 @@ pub(super) fn update_minimap(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
-    local_owner: &Option<String>,
 ) {
     let (playfield_bounds, playfield_revision) =
         crate::app::input::camera::playfield_presentation_authority(&match_state.sim_runtime);
@@ -1301,8 +1327,17 @@ pub(super) fn update_minimap(
             hd_scale,
         );
     }
+}
 
+/// Compose the minimap after the sidebar has marked its old viewport border.
+pub(super) fn update_minimap(
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    match_state: &mut MatchState,
+    local_owner: Option<&str>,
+) {
     let full_visibility = match_state.sandbox_full_visibility;
+    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (
@@ -1315,6 +1350,11 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
+            let viewer = local_owner.and_then(|owner| view.interner().get(owner));
+            let viewer_defeated = viewer
+                .or_else(|| view.session().current_house())
+                .and_then(|house| view.houses().get(&house))
+                .is_some_and(|house| house.is_defeated());
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),
@@ -1328,9 +1368,7 @@ pub(super) fn update_minimap(
                         .unwrap_or(&presentation.house_color_map),
                     view.session().tick(),
                     view.session().binary_frame(),
-                    local_owner
-                        .as_deref()
-                        .and_then(|owner| view.interner().get(owner)),
+                    viewer,
                     view.fog(),
                     view.house_alliances(),
                     full_visibility,
@@ -1345,6 +1383,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
+                    translucent_fog && view.session().game_options().fog_of_war && !viewer_defeated,
                 ),
             )
         });
@@ -1430,7 +1469,7 @@ pub(super) fn build_ui_instances(
     let camera = [input.camera_x, input.camera_y].map(|v| v.round() as i32);
     // All path, planning and rally pixels go onto the world surface in world
     // pixels. Its camera owns the scale (each world pixel a block of the
-    // camera's zoom, `docs/zoom-one-pass.md`). Pre-scaling individual spans
+    // camera's zoom, `docs/en/zoom-one-pass.md`). Pre-scaling individual spans
     // here would quantize them twice, distorting dash spacing and node
     // borders at fractional zoom.
     let mut designations = std::collections::HashMap::new();
@@ -1444,12 +1483,11 @@ pub(super) fn build_ui_instances(
         // to the airstrike check at `0x006D47FB`).
         for entity in frame.line_sources() {
             if let Some(designation) = entity.place.airstrike_designation {
-                let _ = runtime;
+                let rules = &runtime.resources.rules;
                 let style = crate::app::presentation::airstrike_lines::FlareStyle {
-                    #[cfg(feature = "phobos")]
                     color: designation.color,
-                    #[cfg(feature = "phobos")]
-                    z_adjust: runtime.resources.rules.general.airstrike_line_z_adjust,
+                    z_adjust: rules.general.airstrike_line_z_adjust,
+                    phobos: rules.phobos(),
                 };
                 designations.insert(entity.stable_id(), (designation.coords, style));
             }
@@ -1559,7 +1597,7 @@ pub(crate) fn tactical_world_view(
         &match_state.match_presentation,
         settings,
     );
-    // The world camera carries the wheel zoom (`docs/zoom-one-pass.md`), so
+    // The world camera carries the wheel zoom (`docs/en/zoom-one-pass.md`), so
     // the view is in world pixels: the frame's battlefield divided by the
     // zoom. At zoom 1 it is the frame's.
     tactical_world_viewport(
@@ -1666,9 +1704,6 @@ fn build_placement_preview(
         .selection_overlay
         .as_ref()
         .and_then(|overlay| overlay.placement_shape());
-    // Residual: native6D53CB suppresses auto-fill when the wall is blocked;
-    // the production list still includes those cells. The ordinary2x2 path
-    // has no filler cells and shares one current-cell presentation transport.
     // Phobos `0x47EFAE` selects the grid translucency from the rules global
     // plus the client switch, independently of the per-type preview gate.
     #[cfg(feature = "phobos")]
@@ -1844,7 +1879,10 @@ pub(super) fn build_sidebar_instances(
 
     let (minimap, viewport_rect, content_boundary) = if minimap_visible {
         let markers = match_state.ui_modules.as_ref().map(|ui| {
-            let sim = match_state.sim_runtime.presentation().map(|rt| &rt.simulation);
+            let sim = match_state
+                .sim_runtime
+                .presentation()
+                .map(|rt| &rt.simulation);
             let frame = match_state.sim_runtime.frame();
             let player = crate::app::input::commands::preferred_local_owner_name(match_state);
             let player =
@@ -1857,7 +1895,11 @@ pub(super) fn build_sidebar_instances(
             crate::app::ui_modules::field::radar_markers(ui, |id| {
                 let entity = frame?.object(id)?;
                 crate::app::presentation::ui_overlays::module_status_anchor(
-                    sim?, entity, rules, player, match_state.sandbox_full_visibility,
+                    sim?,
+                    entity,
+                    rules,
+                    player,
+                    match_state.sandbox_full_visibility,
                 )?;
                 Some((entity.position.rx(), entity.position.ry()))
             })
@@ -2221,6 +2263,98 @@ pub(super) fn build_sidebar_instances(
 // Specialized instance builders
 // ---------------------------------------------------------------------------
 
+/// Left edge (`x_h`) of the clean 140 px inner radar cavity shared by all
+/// three stock housings (`sidec01.mix/radar.shp`: `[12, 154)`,
+/// `sidec02.mix/radar.shp`: `[14, 155)`, `sidec02md.mix/radary.shp`: `[14, 155)`).
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_HOUSING_CAVITY_LEFT_X: f32 = 14.0;
+
+/// Stock 140x110 EVA Bink movies (`movmd03.mix`, `movies01.mix`, `movies02.mix`)
+/// carry a baked-in 2 px dark/black fade on the left (`col 0..1`, hidden under
+/// the desktop housing's recessed left lip) and a 1 px fade on the right
+/// (`col 139`). Trimming those 3 outer columns removes the visible dark strip
+/// inside the touch HUD's frameless rounded border.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_MOVIE_CROP_LEFT_PX: f32 = 2.0;
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_MOVIE_CROP_RIGHT_PX: f32 = 1.0;
+
+/// Touch HUD placement for `radar_anim` within the fixed `minimap_rect`
+/// aperture:
+/// - Online (`minimap_visible`): `None` — omit the housing so both wide and
+///   narrow minimaps render cleanly over the pure-black column without
+///   exposing the right-edge bezel (`x_h = 154..155`).
+/// - EVA movie (`movie_ready`): fill `minimap_rect` directly with the clean
+///   movie interior (`[movie_origin_x + 2, movie_origin_x + minimap.w - 1)`),
+///   eliminating both the right bezel/gap and the stock BIK left dark edge.
+/// - Offline / door transition: shift right so the 140 px stock cavity
+///   `[14, 154)` fills `minimap_rect` (`+16` → `+2`) with no bezel on either
+///   side for Allied, Soviet, or Yuri.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TouchHudRadarAnimPlacement {
+    position: [f32; 2],
+    size: [f32; 2],
+    uv_origin: [f32; 2],
+    uv_size: [f32; 2],
+}
+
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+fn touch_hud_radar_anim_placement(
+    minimap_visible: bool,
+    movie_ready: bool,
+    radar_origin: [f32; 2],
+    radar_size: [f32; 2],
+    minimap: crate::ui::sidebar::Rect,
+    movie_origin_x: f32,
+) -> Option<TouchHudRadarAnimPlacement> {
+    if minimap_visible {
+        return None;
+    }
+    if movie_ready {
+        let ra_w = radar_size[0].max(1.0);
+        let ra_h = radar_size[1].max(1.0);
+        let left = (movie_origin_x + TOUCH_HUD_MOVIE_CROP_LEFT_PX).clamp(0.0, ra_w - 1.0);
+        let right =
+            (movie_origin_x + minimap.w - TOUCH_HUD_MOVIE_CROP_RIGHT_PX).clamp(left + 1.0, ra_w);
+        let top = (minimap.y - radar_origin[1]).clamp(0.0, ra_h - 1.0);
+        let bottom = (top + minimap.h).clamp(top + 1.0, ra_h);
+        return Some(TouchHudRadarAnimPlacement {
+            position: [minimap.x, minimap.y],
+            size: [minimap.w, minimap.h],
+            uv_origin: [left / ra_w, top / ra_h],
+            uv_size: [(right - left) / ra_w, (bottom - top) / ra_h],
+        });
+    }
+    let shift_x = (minimap.x - radar_origin[0]) - TOUCH_HUD_HOUSING_CAVITY_LEFT_X;
+    Some(TouchHudRadarAnimPlacement {
+        position: [radar_origin[0] + shift_x, radar_origin[1]],
+        size: radar_size,
+        uv_origin: [0.0, 0.0],
+        uv_size: [1.0, 1.0],
+    })
+}
+
 /// Build a SpriteInstance for the animated radar chrome overlay.
 /// Positioned at the same location as the static radar.shp in the sidebar chrome.
 fn build_radar_anim_instance(
@@ -2239,23 +2373,57 @@ fn build_radar_anim_instance(
     if !spec.shows(crate::ui::sidebar::SidebarPart::Radar) {
         return Vec::new();
     }
-    let [x, y] = crate::app::presentation::sidebar_render::current_sidebar_layout(
+    let layout = crate::app::presentation::sidebar_render::current_sidebar_layout(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
         settings,
-    )
-    .origin(&spec, crate::ui::sidebar::SidebarPart::Radar);
+    );
+    let radar_origin = layout.origin(&spec, crate::ui::sidebar::SidebarPart::Radar);
+    let radar_size = [ra.width as f32, ra.height as f32];
+
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let (position, size, uv_origin, uv_size) = if crate::app::mobile_hud::active() {
+        let minimap_visible = crate::app::presentation::sidebar_render::minimap_shown(
+            &match_state.match_presentation,
+        );
+        let Some(placement) = touch_hud_radar_anim_placement(
+            minimap_visible,
+            ra.movie_ready_to_draw(),
+            radar_origin,
+            radar_size,
+            layout.minimap_rect(&spec),
+            spec.radar_movie_origin()[0] as f32,
+        ) else {
+            return Vec::new();
+        };
+        (
+            placement.position,
+            placement.size,
+            placement.uv_origin,
+            placement.uv_size,
+        )
+    } else {
+        (radar_origin, radar_size, [0.0, 0.0], [1.0, 1.0])
+    };
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let (position, size, uv_origin, uv_size) = (radar_origin, radar_size, [0.0, 0.0], [1.0, 1.0]);
 
     vec![SpriteInstance {
         position: [
-            match_state.input.camera_x + x,
-            match_state.input.camera_y + y,
+            match_state.input.camera_x + position[0],
+            match_state.input.camera_y + position[1],
         ],
-        size: [ra.width as f32, ra.height as f32],
-        uv_origin: [0.0, 0.0],
-        uv_size: [1.0, 1.0],
+        size,
+        uv_origin,
+        uv_size,
         depth: 0.00048,
         tint: [1.0, 1.0, 1.0],
         alpha: 1.0,
@@ -2327,5 +2495,44 @@ mod tests {
             false,
             EntityCategory::Unit,
         ));
+    }
+
+    #[test]
+    fn touch_hud_radar_anim_placement_aligns_online_movie_and_offline() {
+        let radar_origin = [6.0, 6.0];
+        let radar_size = [168.0, 110.0];
+        let minimap = crate::ui::sidebar::Rect {
+            x: 22.0,
+            y: 7.0,
+            w: 140.0,
+            h: 108.0,
+        };
+        // Online radar omits the housing so wide and narrow maps sit on pure black.
+        assert_eq!(
+            touch_hud_radar_anim_placement(true, false, radar_origin, radar_size, minimap, 13.0),
+            None
+        );
+        // EVA movie fills minimap_rect directly while cropping stock BIK edge fade
+        // (left 2 px: col 0..1 at x_h=13..14, right 1 px: col 139 at x_h=152).
+        let movie =
+            touch_hud_radar_anim_placement(false, true, radar_origin, radar_size, minimap, 13.0)
+                .expect("movie placement");
+        assert_eq!(movie.position, [22.0, 7.0]);
+        assert_eq!(movie.size, [140.0, 108.0]);
+        assert!((movie.uv_origin[0] - 15.0 / 168.0).abs() < 1e-6);
+        assert!((movie.uv_origin[1] - 1.0 / 110.0).abs() < 1e-6);
+        assert!((movie.uv_size[0] - 137.0 / 168.0).abs() < 1e-6);
+        assert!((movie.uv_size[1] - 108.0 / 110.0).abs() < 1e-6);
+        // Offline emblem & door transition shift +2 px so stock cavity [14, 154)
+        // shared by Allied/Soviet/Yuri aligns with minimap_rect without right bezel.
+        assert_eq!(
+            touch_hud_radar_anim_placement(false, false, radar_origin, radar_size, minimap, 13.0),
+            Some(TouchHudRadarAnimPlacement {
+                position: [8.0, 6.0],
+                size: [168.0, 110.0],
+                uv_origin: [0.0, 0.0],
+                uv_size: [1.0, 1.0],
+            })
+        );
     }
 }

@@ -2,7 +2,7 @@
 //! AssignSecretLabProduction68C050, GetSecretProduction459840 and
 //! CanBuild4F78E4..4F7925. Executed controls: tools/can_build_secret_lab.json.
 //! When Ares plays, a lab also rolls its reward when it is placed (Ares 3.0
-//! UpdateSecretLab 10013700, hook 0x445F80): docs/ares-reverse-engineering.md.
+//! UpdateSecretLab 10013700, hook 0x445F80): docs/en/ares-reverse-engineering.md.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -349,12 +349,12 @@ mod tests {
                     ),
                 );
             }
-            *sim.scenario_rng = SimRng::from_native_state_hex_for_test(
+            sim.scenario_rng = SimRng::from_native_state_hex_for_test(
                 row["rng_before"]["scenario"].as_str().unwrap(),
             );
-            *sim.main_rng =
+            sim.main_rng =
                 SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-            *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(
+            sim.mapgen_rng = SimRng::from_native_state_hex_for_test(
                 row["rng_before"]["mapgen"].as_str().unwrap(),
             );
             let (_, draws) = trace_draws(|| {
@@ -450,7 +450,7 @@ mod tests {
         .unwrap();
         rules.set_npatch_for_test(true);
         let mut sim = world(&rules, &[]);
-        *sim.scenario_rng = SimRng::from_native_state_hex_for_test(
+        sim.scenario_rng = SimRng::from_native_state_hex_for_test(
             native()["assignment"][0]["rng_before"]["scenario"]
                 .as_str()
                 .unwrap(),
