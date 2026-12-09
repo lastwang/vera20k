@@ -96,7 +96,7 @@ use crate::sim::world::house_type_is_civilian;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::local_player_defeated;
-use crate::sim::world::network_ai_alone;
+use crate::sim::world::only_ai_play;
 use crate::sim::world::open_alliance_walks;
 use crate::sim::world::release_alliance_sight;
 use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
@@ -104,7 +104,7 @@ use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
 /// The native ScenarioInit counter is nonzero during ReadScenarioINI's House
 /// pass (ordinary campaign prior2). CanAlly501540 then bypasses live-world
 /// defeated/count gates; MakeAlly4F9B70 writes only the sender's ally mask.
-pub(crate) enum HouseAllianceAdmission<'a> {
+pub enum HouseAllianceAdmission<'a> {
     ScenarioInitialization { roster: &'a HouseRoster },
     Admitted(HouseAllianceMap),
 }
@@ -604,7 +604,7 @@ impl Simulation {
     /// This retains the threat dependency of4F9BB9/4FA062/4FA0D5. The fresh
     /// ScenarioInit arm precedes every Techno, so live target/anger/paranoid
     /// sight effects cannot run. Live CanAlly/EVA remain outside that bound.
-    pub(crate) fn install_house_alliances(
+    pub fn install_house_alliances(
         &mut self,
         admission: HouseAllianceAdmission<'_>,
         rules: &RuleSet,
@@ -797,10 +797,10 @@ pub(crate) fn computer_paranoid(
         return;
     }
     // VERA: in a match only AI play there is no human for the computers
-    // to turn on together (`Simulation::network_ai_alone`); Can_Ally
+    // to turn on together (`Simulation::only_ai_play`); Can_Ally
     // refuses only an alliance that leaves no enemy, so two of three
     // left would gang up on the third.
-    if network_ai_alone(session, &*houses) {
+    if only_ai_play(session, &*houses) {
         return;
     }
     // Each bracket's walks visit only the maps that may change.
@@ -1037,7 +1037,7 @@ impl Simulation {
 /// `HouseClass::Make_Ally @ 0x004F9B70`. Only the ALLY event passes
 /// `announce` (`0x004C6E1E`); Paranoid, the triggers and the launch
 /// alliances pass 0.
-pub(crate) fn make_ally(
+pub fn make_ally(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
@@ -1358,7 +1358,7 @@ fn maps_keyed_like(
 
 /// `HouseClass::Make_Enemy @ 0x004F9F90`. Only the ALLY event passes
 /// `announce` (`0x004C6E08`).
-pub(crate) fn make_enemy(
+pub fn make_enemy(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,

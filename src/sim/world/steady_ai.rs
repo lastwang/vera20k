@@ -161,6 +161,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -310,6 +311,7 @@ pub(super) fn steady_visit_acts(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -426,7 +428,8 @@ pub(super) fn steady_visit_acts(
         // `0x0051BC51`) when the object is ready to commence it.
         || (entity.mission.queued() != MissionId::NONE
             && crate::sim::mission::authority::queued_mission_commences(
-                occupancy, entities, interner, houses, terrain, frame, id, rules,
+                occupancy, entities,
+            miners, interner, houses, terrain, frame, id, rules,
             ))
 }
 
@@ -697,6 +700,7 @@ fn resting_candidate_at(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -737,11 +741,12 @@ fn resting_candidate_at(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
-    } else if quiet_impossible(entity, object, rules, slave_managers) {
+    } else if quiet_impossible(entity, object, rules, slave_managers, miners) {
         debug_assert!(
             quiet_candidate(
                 entities,
                 slave_managers,
+                miners,
                 slot,
                 entity,
                 object,
@@ -759,6 +764,7 @@ fn resting_candidate_at(
         let q = quiet_candidate(
             entities,
             slave_managers,
+            miners,
             slot,
             entity,
             object,
@@ -849,6 +855,7 @@ pub(super) fn mark_resting_after_pass(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -869,6 +876,7 @@ pub(super) fn mark_resting_after_pass(
                 hidden_occupation,
                 &*entities,
                 slave_managers,
+                miners,
                 bombs,
                 interner,
                 terrain_objects,

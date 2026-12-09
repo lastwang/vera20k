@@ -432,6 +432,8 @@ impl App {
                 );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
+            // Bot modules (RFC 0001 6j); the folder need not exist.
+            crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
@@ -1397,13 +1399,11 @@ impl App {
                                     .show_power_plant_enhancer_range,
                                 #[cfg(feature = "phobos")]
                                 placement_preview_art: Default::default(),
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState {
                                     required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     ..Default::default()
                                 },
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar_art: None,
                                 beacon_art: None,
                                 shroud_buffer: None,

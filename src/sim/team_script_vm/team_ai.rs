@@ -206,7 +206,7 @@ pub(super) fn member_awaits_join_up(
 impl TeamScriptState {
     /// The current action (`ScriptClass::Current @ 0x00691500`): -1 before
     /// the first.
-    pub(crate) fn current_action(&self, vm: &super::TeamScriptVm) -> i32 {
+    pub fn current_action(&self, vm: &super::TeamScriptVm) -> i32 {
         script_action_at(vm.scripts.get(&self.script_id), self.cursor)
             .map_or(-1, |action| action.action_id)
     }
@@ -273,7 +273,7 @@ impl Simulation {
     /// next frame, so they can act on Guard in between. No aircraft type the
     /// retail rules list is `Carryall=` and no retail AI script gives Patrol;
     /// an ordinary aircraft's Move (`0x004166E0`) leaves its team alone.
-    pub(crate) fn run_team_ai_pass(
+    pub fn run_team_ai_pass(
         &mut self,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -512,7 +512,7 @@ pub(super) fn can_wait_definition_writes(
 /// team's own turn, which always runs. An earlier update can still
 /// change that; an answer no scan takes is dropped.
 /// `patrol_period` is `ftol([AI] PatrolScan= * 900)`.
-pub(super) fn due_patrol_leaders(
+pub fn due_patrol_leaders(
     object_placement_scope_depth: u32,
     entities: &EntityStore,
     interner: &StringInterner,
@@ -674,7 +674,8 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.substrate.voxel_anims,
                     &self.interner,
                     &self.type_tech_levels,
@@ -804,7 +805,8 @@ impl Simulation {
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -1038,7 +1040,8 @@ pub(super) fn compute_team_center_readonly(
                         object_placement_scope_depth,
                         occupancy,
                         raw_occupation,
-                        entities, slave_managers,
+                        entities,
+                        slave_managers,
                         interner,
                         terrain_objects,
                         session,
@@ -1095,7 +1098,8 @@ pub(crate) fn team_calc_center(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         voxel_anims,
         interner,
         type_tech_levels,
@@ -1174,7 +1178,8 @@ fn team_member_refuses_cell(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1234,6 +1239,7 @@ impl Simulation {
             team_member_join_up(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -1277,6 +1283,7 @@ impl Simulation {
                 team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -1318,6 +1325,7 @@ impl Simulation {
                 team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -1374,7 +1382,8 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities, &self.substrate.slave_managers,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.type_tech_levels,
@@ -1494,7 +1503,8 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1743,6 +1753,7 @@ fn ares_team_retaliate(
 pub(super) fn team_member_join_up(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1786,6 +1797,7 @@ pub(super) fn team_member_join_up(
         team_member_queue_mission(
             occupancy,
             &mut *entities,
+            miners,
             interner,
             houses,
             map.resolved_terrain.as_ref(),
@@ -1860,8 +1872,8 @@ impl Simulation {
     /// height (`0x00486840`), else the object's GetCoords
     /// ([`object_get_coords`]): a building's foundation centre
     /// (`0x00447AC0`), any other object's Location.
-    #[cfg(test)]
-    pub(super) fn team_target_coord(&self, target: TeamTarget) -> Option<DriveCoord> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_target_coord(&self, target: TeamTarget) -> Option<DriveCoord> {
         team_target_coord(
             &self.substrate.entities,
             &self.substrate.voxel_anims,
@@ -1876,7 +1888,7 @@ impl Simulation {
 /// height (`0x00486840`), else the object's GetCoords
 /// ([`object_get_coords`]): a building's foundation centre
 /// (`0x00447AC0`), any other object's Location.
-pub(super) fn team_target_coord(
+pub fn team_target_coord(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,
@@ -1949,7 +1961,7 @@ pub(super) fn team_member_distance(
 }
 
 impl crate::sim::team_script_vm::TeamScriptVm {
-    pub(super) fn team_set_member_initiated(&mut self, team_id: u64, member: u64) {
+    pub fn team_set_member_initiated(&mut self, team_id: u64, member: u64) {
         if let Some(record) = self
             .teams
             .get_mut(&team_id)
@@ -1989,7 +2001,8 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
+                &sim.substrate.entities,
+                &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -2015,7 +2028,8 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities, &sim.substrate.slave_managers,
+                &sim.substrate.entities,
+                &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,

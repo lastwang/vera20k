@@ -80,7 +80,7 @@ use crate::sim::world::world_spawn::entity_object_type;
 /// so large per-tick vectors retain heap capacity across ticks instead of
 /// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
 #[derive(Default)]
-pub(crate) struct PassScratch {
+pub struct PassScratch {
     initial_logic: Vec<u64>,
     initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>>,
     non_entities: Vec<u64>,
@@ -224,7 +224,9 @@ struct SuspendedFoot {
 /// How [`visit_live_object`] executes an object slot.
 enum VisitStage {
     Full,
-    PreMovement { skip_steady_recheck: bool },
+    PreMovement {
+        skip_steady_recheck: bool,
+    },
     PostMovement {
         entered_quiet: bool,
         survived: bool,
@@ -989,7 +991,7 @@ impl Simulation {
     /// live object turns, or the tube turn that replaces it. This exposes no
     /// alternate physics or callback loop.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn process_ground_locomotor_for_test(
+    pub fn process_ground_locomotor_for_test(
         &mut self,
         id: u64,
         rules: Option<&RuleSet>,
@@ -1372,6 +1374,7 @@ impl Simulation {
             }
             let continued = begin_track_end_continuation(
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
@@ -1656,6 +1659,7 @@ impl Simulation {
                         &world.substrate.occupancy,
                         &world.substrate.raw_cell_occupation,
                         &world.substrate.entities,
+                        &world.substrate.miners,
                         &world.bombs,
                         &world.substrate.voxel_anims,
                         &world.interner,
@@ -1695,6 +1699,7 @@ impl Simulation {
                         &world.substrate.occupancy,
                         &world.substrate.raw_cell_occupation,
                         &world.substrate.entities,
+                        &world.substrate.miners,
                         &world.bombs,
                         &world.substrate.voxel_anims,
                         &world.interner,
@@ -1861,7 +1866,11 @@ impl Simulation {
             let rad_gen_before = self.radiation.generation();
             let owner_changes_before = self.substrate.entities.owner_changes();
             let building_entries_before = self.substrate.occupancy.building_entries();
-            let zone_gen_before = self.map.zone_grid.as_ref().map(|z| z.hierarchy_generation());
+            let zone_gen_before = self
+                .map
+                .zone_grid
+                .as_ref()
+                .map(|z| z.hierarchy_generation());
             let pre_plans = {
                 let pre_view = super::parallel_ai::PreMoveView {
                     playfield_bounds: self.playfield_bounds(),
@@ -1870,6 +1879,7 @@ impl Simulation {
                     hidden_occupation: &self.substrate.hidden_occupation,
                     entities: &self.substrate.entities,
                     slave_managers: &self.substrate.slave_managers,
+                    miners: &self.substrate.miners,
                     bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
                     interner: &self.interner,
@@ -1986,17 +1996,16 @@ impl Simulation {
                         super::parallel_ai::PreMovePlan::NonEntity => {}
                         super::parallel_ai::PreMovePlan::Deferred
                         | super::parallel_ai::PreMovePlan::DeferredFullAi => {
-                            let skip_steady_recheck = matches!(
-                                plan,
-                                super::parallel_ai::PreMovePlan::DeferredFullAi
-                            );
+                            let skip_steady_recheck =
+                                matches!(plan, super::parallel_ai::PreMovePlan::DeferredFullAi);
                             // VERA-only (sim-scale, results unchanged): ask for
                             // the record of the deferred turn a few on, as
                             // `next_live_object` does.
                             if let Some(&ahead) = deferred_phase1.get(deferred_turn + WARM_AHEAD) {
-                                self.substrate
-                                    .entities
-                                    .warm_with_slot_hint(initial_slots[ahead], initial_logic[ahead]);
+                                self.substrate.entities.warm_with_slot_hint(
+                                    initial_slots[ahead],
+                                    initial_logic[ahead],
+                                );
                             }
                             deferred_turn += 1;
                             if self.substrate.logic.removals() != logic_removals_before
@@ -2198,12 +2207,11 @@ impl Simulation {
                                     ares_firestorm: &self.ares_firestorm,
                                     rules,
                                 });
-                            let has_turn_work = !matches!(
-                                due_handler,
-                                super::techno_ai::SteadyHandler::None
-                            ) || passive_scan;
-                            let turn = has_turn_work.then(|| {
-                                super::parallel_ai::SteadyTurnCommit {
+                            let has_turn_work =
+                                !matches!(due_handler, super::techno_ai::SteadyHandler::None)
+                                    || passive_scan;
+                            let turn =
+                                has_turn_work.then(|| super::parallel_ai::SteadyTurnCommit {
                                     scenario_rng: &mut self.scenario_rng,
                                     turn_streams: self.turn_streams,
                                     rules,
@@ -2227,8 +2235,7 @@ impl Simulation {
                                             planning: &self.planning,
                                         }
                                     }),
-                                }
-                            });
+                                });
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,
@@ -2485,6 +2492,7 @@ impl Simulation {
                             raw_occupation: &self.substrate.raw_cell_occupation,
                             entities: &self.substrate.entities,
                             slave_managers: &self.substrate.slave_managers,
+                            miners: &self.substrate.miners,
                             bombs: &self.bombs,
                             voxel_anims: &self.substrate.voxel_anims,
                             interner: &self.interner,
@@ -2926,6 +2934,7 @@ impl Simulation {
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
             &self.substrate.slave_managers,
+            &self.substrate.miners,
             &self.bombs,
             &self.interner,
             &self.terrain_objects,
@@ -2954,11 +2963,12 @@ fn visit_live_object(
     let (check, turn, debug_before) = match stage {
         VisitStage::Full | VisitStage::PreMovement { .. } => {
             #[cfg(feature = "debug-tools")]
-            let debug_before = sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(crate::sim::debug_event_log::DebugObservation::capture);
+            let debug_before = sim.substrate.entities.get(stable_id).and_then(|entity| {
+                crate::sim::debug_event_log::DebugObservation::capture(
+                    entity,
+                    sim.substrate.miners.get(stable_id).is_some(),
+                )
+            });
             #[cfg(not(feature = "debug-tools"))]
             let debug_before = ();
             // A sleeping object's visit is counted, not run (`idle_sleep`),
@@ -3072,10 +3082,13 @@ fn visit_live_object(
         rules,
     );
     #[cfg(feature = "debug-tools")]
-    if let Some(before) = debug_before
-        && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
     {
-        before.record(entity, sim.session.binary_frame());
+        let has_miner = sim.substrate.miners.get(stable_id).is_some();
+        if let Some(before) = debug_before
+            && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
+        {
+            before.record(entity, sim.session.binary_frame(), has_miner);
+        }
     }
     #[cfg(not(feature = "debug-tools"))]
     let _ = debug_before;
@@ -3146,6 +3159,7 @@ impl Simulation {
                     check_quiet(
                         &sim.substrate.entities,
                         &sim.substrate.slave_managers,
+                        &sim.substrate.miners,
                         &sim.bombs,
                         &sim.interner,
                         &sim.houses,
@@ -3587,6 +3601,7 @@ impl Simulation {
             try_end_piggyback(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -3790,7 +3805,8 @@ impl Simulation {
                     sim.playfield_bounds(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.slave_managers,
                     &mut sim.substrate.call_follow_ups,
                     &sim.substrate.voxel_anims,
                     &sim.interner,

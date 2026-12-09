@@ -95,6 +95,7 @@ pub(crate) struct PostTurnView<'a> {
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
     pub(crate) slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
+    pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) bombs: &'a BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
     pub(crate) interner: &'a StringInterner,
@@ -160,7 +161,7 @@ pub(crate) struct FireAnswer {
 /// answers match. Never saved or hashed; a copy of the world starts without
 /// one.
 #[derive(Debug, Default)]
-pub(crate) struct FireAnswers {
+pub struct FireAnswers {
     /// Gattling tails the passes planned side by side so far
     /// ([`GattlingTail`]), and those that charge the stage, for sim-bench
     /// and tests.
@@ -879,7 +880,10 @@ fn compute_pure_unit(
     }
     if !quiet
         && !native_mission_is_harvest(entity)
-        && entity.miner().is_some_and(|miner| miner.harvesting())
+        && view
+            .miners
+            .get(stable_id)
+            .is_some_and(|miner| miner.harvesting())
     {
         return PostTurnPlan::Deferred;
     }
@@ -1003,7 +1007,9 @@ fn compute_pure_unit(
             let code = subject.fire_error_with_resolved_hints(
                 Some(slot),
                 resolved_entity,
-                selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
+                selected
+                    .as_ref()
+                    .map(|s| (s.index, s.weapon, Some(s.warhead))),
                 true,
             );
             if let Some(web) = selected
@@ -1151,6 +1157,7 @@ fn queued_mission_commences_after_move(
         && crate::sim::mission::authority::queued_mission_commences(
             view.occupancy,
             view.entities,
+            &view.miners,
             view.interner,
             view.houses,
             view.resolved_terrain,
@@ -1241,10 +1248,7 @@ fn compute_pure_infantry(
         }
         let decays = crate::sim::infantry::can_decay_fear(obj);
         let next_fear = if decays { fear - 1 } else { fear };
-        if !ares_form
-            && next_fear == 0
-            && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
-        {
+        if !ares_form && next_fear == 0 && entity.ammo().is_some_and(|ammo| ammo.current() == 0) {
             // Non-Ares empty-ammo refill when fear crosses 0 (`0x005200E1`).
             return PostTurnPlan::Deferred;
         }
@@ -1312,21 +1316,23 @@ fn compute_pure_infantry(
                     // Neither weapon fires on this stage and selection is quiet:
                     // fire visit is a no-op; continue straight to sequencer.
                 } else {
-                    let Some((weapon_index, selected)) = combat_weapon::select_weapon_against_resolved(
-                        view.rules,
-                        entity,
-                        obj,
-                        &combat_weapon::attacker_facts(entity, obj),
-                        Some(&target),
-                        resolved_entity,
-                        view.entities,
-                        view.terrain_objects,
-                        view.overlay_grid,
-                        binary_frame,
-                        view.interner,
-                        view.resolved_terrain,
-                        fog_enabled.then_some(view.alliances),
-                    ) else {
+                    let Some((weapon_index, selected)) =
+                        combat_weapon::select_weapon_against_resolved(
+                            view.rules,
+                            entity,
+                            obj,
+                            &combat_weapon::attacker_facts(entity, obj),
+                            Some(&target),
+                            resolved_entity,
+                            view.entities,
+                            view.terrain_objects,
+                            view.overlay_grid,
+                            binary_frame,
+                            view.interner,
+                            view.resolved_terrain,
+                            fog_enabled.then_some(view.alliances),
+                        )
+                    else {
                         return PostTurnPlan::Deferred;
                     };
                     if stage_val == infantry_fire_frame(obj, sequences, weapon_index, prone) {
@@ -1354,7 +1360,9 @@ fn compute_pure_infantry(
                         .fire_error_with_resolved_hints(
                             Some(slot),
                             resolved_entity,
-                            selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
+                            selected
+                                .as_ref()
+                                .map(|s| (s.index, s.weapon, Some(s.warhead))),
                             true,
                         );
                         return PostTurnPlan::DeferredFire(FireAnswer {
@@ -1412,7 +1420,9 @@ fn compute_pure_infantry(
         match subject.fire_error_with_resolved_hints(
             Some(slot),
             resolved_entity,
-            selected.as_ref().map(|s| (s.index, s.weapon, Some(s.warhead))),
+            selected
+                .as_ref()
+                .map(|s| (s.index, s.weapon, Some(s.warhead))),
             true,
         ) {
             // The fire visit's first ask (`0x005206F3`); the second, after
@@ -1537,7 +1547,8 @@ fn compute_pure_infantry(
             view.object_placement_scope_depth,
             view.occupancy,
             view.raw_occupation,
-            view.entities, view.slave_managers,
+            view.entities,
+            view.slave_managers,
             view.interner,
             view.terrain_objects,
             view.session,
@@ -1686,7 +1697,10 @@ fn resolve_live_target<'a>(
     target: TargetKind,
 ) -> Option<(
     (u16, u16, SimFixed, SimFixed),
-    Option<(&'a GameEntity, Option<&'a crate::rules::object_type::ObjectType>)>,
+    Option<(
+        &'a GameEntity,
+        Option<&'a crate::rules::object_type::ObjectType>,
+    )>,
 )> {
     match target {
         TargetKind::Entity(target_id) => {
@@ -1741,6 +1755,7 @@ pub(crate) fn view_for_test<'a>(
         hidden_occupation: &sim.substrate.hidden_occupation,
         entities: &sim.substrate.entities,
         slave_managers: &sim.substrate.slave_managers,
+        miners: &sim.substrate.miners,
         bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,
@@ -2667,6 +2682,7 @@ mod tests {
             crate::sim::mission::authority::queued_mission_commences(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -2907,7 +2923,9 @@ mod tests {
             .expect("spawn reloading");
         for id in [plain, reloading] {
             if let Some((e, stage)) = sim.substrate.entities.get_mut_with_stage(id) {
-                e.mission_leaf.set_infantry_doing_verified(DO_READY).unwrap();
+                e.mission_leaf
+                    .set_infantry_doing_verified(DO_READY)
+                    .unwrap();
                 stage.set_value(-1);
             }
         }
@@ -2962,7 +2980,9 @@ mod tests {
         ] {
             let frame = sim.session.binary_frame() as i32;
             if let Some((e, stage)) = sim.substrate.entities.get_mut_with_stage(shooter) {
-                e.mission_leaf.set_infantry_doing_verified(DO_READY).unwrap();
+                e.mission_leaf
+                    .set_infantry_doing_verified(DO_READY)
+                    .unwrap();
                 e.mission_leaf.set_foot_firing_sequence(1);
                 e.attack_target
                     .set_for_test(Some(TargetKind::Entity(target)));
@@ -2971,7 +2991,12 @@ mod tests {
         }
         let cand = MoveCandidate {
             id: shooter_par,
-            slot: sim_par.substrate.entities.get_in_hot_slot(shooter_par).unwrap().0,
+            slot: sim_par
+                .substrate
+                .entities
+                .get_in_hot_slot(shooter_par)
+                .unwrap()
+                .0,
             entered_quiet: false,
             body_frame_before_process: Some(0),
         };
@@ -3024,7 +3049,12 @@ mod tests {
         );
         assert!(deferred.is_empty());
         sim_ser
-            .infantry_action_turn(shooter_ser, &rules, None, &mut crate::sim::world::FrameEffects::default())
+            .infantry_action_turn(
+                shooter_ser,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
             .expect("serial turn");
         assert_eq!(
             sim_par

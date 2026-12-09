@@ -6,7 +6,7 @@ use super::world_receiver::{
     ReceiverRun, callbacks_enabled, commit_area_with_dispatch, commit_smudges, fog_enabled_in,
     sound_enabled_in,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -159,7 +159,7 @@ pub(super) fn resolve_attacker_fire(
 /// word of the constructor's Scenario draw picking the item (an unsigned
 /// `div`). Native rows: `tools/spatial_oracle/building_gattling.json`
 /// (`report_gate`).
-pub(crate) fn per_shot_report(
+pub fn per_shot_report(
     weapon: &crate::rules::weapon_type::WeaponType,
     is_gattling: bool,
     sequence: u16,
@@ -1041,7 +1041,9 @@ pub(crate) fn unit_reaches_fire_update_entity(entity: &GameEntity) -> bool {
 }
 
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(unit_reaches_fire_update_entity)
+    entities
+        .get(id)
+        .is_some_and(unit_reaches_fire_update_entity)
 }
 
 #[inline]
@@ -3762,6 +3764,7 @@ fn fireat_tail(
                 world.playfield_bounds(),
                 &world.substrate.occupancy,
                 &mut world.substrate.entities,
+                &world.substrate.miners,
                 &mut world.substrate.call_follow_ups,
                 &world.substrate.voxel_anims,
                 &world.interner,
@@ -4410,7 +4413,7 @@ pub(crate) fn visit_fire(
 /// The receiver fixture's combat pass: supplied detonations, then each Unit
 /// and Infantry fire visit in live order. Production fires every class in its
 /// own Logic slot and commits each Bullet in its own slot.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn tick_combat(
     world: &mut Simulation,
     run: &mut ReceiverRun,
