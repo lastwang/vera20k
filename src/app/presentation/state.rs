@@ -27,6 +27,7 @@ use crate::rules::house_colors::{HouseColorIndex, RELATION_ALLY, RELATION_ENEMY,
 use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarTab};
 
 pub(crate) struct MatchPresentationState {
+    pub(crate) frame_cache: super::frame_cache::PresentationFrameCache,
     pub(crate) unit_motion: super::unit_motion::UnitMotion,
     /// Native Techno+3CA waterline cache, captured by drawing and retained in
     /// the snapshot presentation supplement rather than simulation authority.
@@ -66,8 +67,7 @@ pub(crate) struct MatchPresentationState {
     /// This match's Ares `GraphicalText.Image/Palette` overlay art, rebuilt
     /// with the incoming world like the sidebar chrome. `None` keeps the
     /// process InitGame GRFXTXT art.
-    pub(crate) outcome_banner_side_art:
-        Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// This match's Ares `Text.*` superweapon status labels (hook 6CC2B0),
     /// resolved once with the incoming world: its Rules and the process
     /// string table stay fixed for the match. `None` unless Ares plays in
@@ -244,6 +244,12 @@ pub(crate) struct MatchPresentationState {
     pub(crate) sw_sidebar: super::sw_sidebar::SwSidebarState,
     /// Loaded `[SIDE] SuperWeaponSidebar.*PCX` atlas for the current match.
     pub(crate) sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
+    /// VERA experimental `PerFactoryQueues=yes`: the bottom production bar's
+    /// layout, drawing lanes and client state (`presentation::per_factory_bar`).
+    pub(crate) per_factory_bar: super::per_factory_bar::PerFactoryBarState,
+    /// Experimental C&C 3-style Left Support Powers & Superweapons sidebar
+    /// (`[VERA] LeftSupportPowerBar=yes`). Always compiled, runtime-gated.
+    pub(crate) left_sw_bar: super::left_sw_bar::LeftSwBarState,
     /// PBEACON/RDRBEACN in each beacon row's House Convert, loaded with the
     /// world (`Init_BeaconArt 0x004309D0`).
     pub(crate) beacon_art: Option<crate::render::beacon_art::BeaconArt>,
@@ -367,6 +373,36 @@ pub(crate) struct MatchPresentationState {
 }
 
 impl MatchPresentationState {
+    /// Cached [`PresentationFrame`] for `host` (frozen while lent, lazily
+    /// captured when home and never stale across writes).
+    pub(crate) fn frame(
+        &self,
+        host: &crate::app::match_runtime::sim_host::SimHost,
+    ) -> Option<std::sync::Arc<super::frame::PresentationFrame>> {
+        self.frame_cache.frame(host)
+    }
+
+    /// Capture the current home frame before a draw (and the debug world copy).
+    pub(crate) fn ensure_frame(
+        &mut self,
+        host: &mut crate::app::match_runtime::sim_host::SimHost,
+    ) {
+        self.frame_cache.ensure_frame(host);
+    }
+
+    /// Explicitly retire any cached presentation frame when a world is removed.
+    pub(crate) fn retire_frame(&mut self) {
+        self.frame_cache.retire_frame();
+    }
+
+    /// Prepare the presentation frame and world copy before lending a tick.
+    pub(crate) fn prepare_lend(
+        &mut self,
+        host: &mut crate::app::match_runtime::sim_host::SimHost,
+    ) -> crate::app::match_runtime::sim_host::LendPreparation {
+        self.frame_cache.prepare_lend(host)
+    }
+
     #[cfg(any(
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")

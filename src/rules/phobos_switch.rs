@@ -19,18 +19,21 @@
 //! `GatherWhenMCVDeploy`), the unit power drain (`[General] UnitPowerDrain`
 //! with the native TechnoType `Power` values), the AI's spare power (`[AI]
 //! EnablePowerSurplus`, `PowerSurplus.ScaleToDrainAmount`), the target zone
-//! scan (a TechnoType's `TargetZoneScanType`), the image swap (`[General]
-//! ArtImageSwap`), the airstrike flare colours (`[AudioVisual]
-//! AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a TechnoType's
-//! `LaserTargetColor` and `AirstrikeLineColor`), and airstrike target
-//! eligibility (a TechnoType's
+//! scan (a TechnoType's `TargetZoneScanType`), the target scan/guard range (a
+//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the fly wobble switch
+//! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
+//! image swap (`[General] ArtImageSwap`), the airstrike flare colours
+//! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
+//! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
+//! target eligibility (a TechnoType's
 //! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
 //! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
-//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the
-//! building-provided self-heal caps, sharing switches, pip frames/offsets and
-//! a TechnoType's `SelfHealGainType`, and DigitalDisplay
-//! (`[DigitalDisplayTypes]`, the `[AudioVisual]` default lists and
-//! `DigitalDisplay.Health.FakeAtDisguise`, and a TechnoType's
+//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the live
+//! radar invisibility by house (a TechnoType's `RadarInvisibleToHouse` when
+//! `RadarInvisible` is set), and the building-provided self-heal caps, sharing
+//! switches, pip frames/offsets and a TechnoType's `SelfHealGainType`, and
+//! DigitalDisplay (`[DigitalDisplayTypes]`, the `[AudioVisual]` default lists
+//! and `DigitalDisplay.Health.FakeAtDisguise`, and a TechnoType's
 //! `DigitalDisplayTypes`, `DigitalDisplay.Disable`,
 //! `DigitalDisplay.Health.FakeAtDisguise`, `HealthBar.Permanent`,
 //! `HealthBar.Hide`, `HealthBar.HidePips` and
@@ -42,7 +45,11 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), and the optional superweapon sidebar
+//! `DecloakDamagedTargets`), the building start direction (`[General]
+//! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
+//! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
+//! switch (`[General] DisableOveroptimizationInTargeting`), and the optional
+//! superweapon sidebar
 //! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]
@@ -53,7 +60,9 @@
 //! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the
 //! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
-//! TerrainType's `SpawnsTiberium.*` keys), and the power plant enhancers (a
+//! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
+//! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
+//! and `OreGathering.FramesPerDir`), and the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,

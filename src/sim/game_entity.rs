@@ -23,7 +23,6 @@ use crate::sim::combat::base_defense_response::BaseDefenseResponseState;
 use crate::sim::combat::{Health, TarCom};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::intern::InternedId;
-use crate::sim::miner::Miner;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
@@ -1708,6 +1707,11 @@ impl GameEntity {
         self.seldom.ammo = ammo;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn chrono_warp_delay_for_test(&self) -> i32 {
+        self.chrono_warp_delay()
+    }
+
     /// Techno+0x284, the Chronosphere warp-in's frames.
     pub(crate) fn chrono_warp_delay(&self) -> i32 {
         self.seldom.chrono_warp_delay.get()
@@ -1803,6 +1807,11 @@ impl GameEntity {
 
     pub(crate) fn reverse_door(&mut self, frame: u32) {
         self.seldom.door.reverse(frame);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_door_for_test(&mut self, frame: u32) {
+        self.advance_door(frame)
     }
 
     pub(crate) fn advance_door(&mut self, frame: u32) {
@@ -1955,7 +1964,7 @@ impl GameEntity {
 
     /// A fixture's spot: held, or released for `None`.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_sub_cell(&mut self, sub_cell: Option<u8>) {
+    pub fn set_sub_cell_for_test(&mut self, sub_cell: Option<u8>) {
         match sub_cell {
             Some(spot) => self.seldom.sub_cell.hold(spot),
             None => self.seldom.sub_cell.release(),
@@ -2291,7 +2300,7 @@ impl GameEntity {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn take_cloak(&mut self) -> Option<Box<CloakRuntime>> {
+    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
         let _ = self.note_names();
         self.cloak.take()
     }
@@ -2440,7 +2449,7 @@ impl GameEntity {
         self.mark_nominal_survivor();
     }
 
-    pub(crate) fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
+    pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
         self.seldom.native_unique_id = native_unique_id;
     }
 
@@ -2600,6 +2609,11 @@ impl GameEntity {
                 crate::sim::miner::MinerKind::War | crate::sim::miner::MinerKind::Chrono
             )
         })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_useless_for_test(&self) -> bool {
+        self.is_useless()
     }
 
     /// The native Techno+3D0 useless latch read by Repair depots.
@@ -2916,6 +2930,23 @@ impl GameEntity {
         self.fall.dropped_as_bomb()
     }
 
+    /// Phobos `TechnoExt::OnParachuted`. The landing hook reads and clears it.
+    pub(crate) fn on_parachuted(&self) -> bool {
+        self.fall.on_parachuted()
+    }
+
+    pub(crate) fn mark_on_parachuted(&mut self) {
+        self.fall.mark_on_parachuted();
+    }
+
+    pub(crate) fn take_on_parachuted(&mut self) -> bool {
+        self.fall.take_on_parachuted()
+    }
+
+    pub(crate) fn clear_dropped_as_bomb(&mut self) {
+        self.fall.clear_bomb();
+    }
+
     pub(crate) fn fall_rate(&self) -> i32 {
         self.fall.rate()
     }
@@ -3022,6 +3053,12 @@ impl GameEntity {
     /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
     pub fn begin_bomb_fall(&mut self) {
         self.fall.begin_bomb();
+    }
+
+    /// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:770`) sets
+    /// `IsFallingDown` alone for an in-air non-jumpjet type change.
+    pub(crate) fn begin_free_fall(&mut self) {
+        self.fall.begin_fall();
     }
 
     /// An `IsBomb` Foot's paradrop lands as a bomb (Ares 3.0 10047C60, hook
@@ -3295,6 +3332,11 @@ impl GameEntity {
                 .mission_leaf
                 .as_infantry()
                 .is_some_and(|leaf| (27..=30).contains(&leaf.doing()))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn native_crush_immunity_for_test(&self) -> u8 {
+        self.native_crush_immunity()
     }
 
     /// Techno `+0x2A4`; see [`CrushImmunity`].
@@ -3785,5 +3827,113 @@ mod legacy_manager_cache {
         fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
             Ok(None)
         }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl GameEntity {
+    /// The infantry state (fear, prone) a fixture reads.
+    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry::InfantryRuntime> {
+        self.infantry
+    }
+
+    /// The infantry state a fixture stages.
+    pub fn infantry_mut_for_test(&mut self) -> Option<&mut crate::sim::infantry::InfantryRuntime> {
+        self.infantry.as_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_infantry_for_test(
+        &mut self,
+        infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    ) {
+        self.infantry = infantry;
+    }
+
+    /// The scenario line's two recruitment bytes, as the authored object's
+    /// construction stores them.
+    pub fn author_recruitable_for_test(&mut self, recruitable_a: bool, recruitable_b: bool) {
+        self.seldom
+            .base_defense_response
+            .author_recruitable(recruitable_a, recruitable_b)
+    }
+
+    /// The spotlight this carrier keeps, if any.
+    pub fn building_light_for_test(&self) -> Option<u64> {
+        self.building.building_light.light()
+    }
+
+    /// [`Self::firepower_multiplier`] for a fixture's assertion.
+    pub fn firepower_multiplier_for_test(&self) -> crate::util::native_x87::NativeF64Bits {
+        self.firepower_multiplier()
+    }
+}
+
+/// Reads and writes of the object's rarely used state, for tests above this
+/// crate.
+#[cfg(any(test, feature = "test-support"))]
+impl GameEntity {
+    pub fn weapon_burst_for_test(&self) -> crate::sim::combat::burst::WeaponBurst {
+        self.seldom.weapon_burst
+    }
+
+    pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging::TeslaCharger {
+        self.seldom.tesla_charger
+    }
+
+    /// The House credited with killing this object.
+    pub fn killer_for_test(&self) -> Option<crate::sim::intern::InternedId> {
+        self.seldom.kill_record.killer()
+    }
+
+    pub fn should_enter_occupiable_for_test(&self) -> bool {
+        self.seldom.building_entry.should_enter_occupiable()
+    }
+
+    pub fn base_defense_cooldown_for_test(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.base_defense_response.cooldown()
+    }
+
+    pub fn set_base_defense_recruitable_for_test(&mut self, a: bool, b: bool) {
+        self.seldom
+            .base_defense_response
+            .set_recruitable_a_for_test(a);
+        self.seldom
+            .base_defense_response
+            .set_recruitable_b_for_test(b);
+    }
+
+    pub fn set_base_defense_cooldown_for_test(&mut self, cooldown: crate::sim::timer::CdTimer) {
+        self.seldom
+            .base_defense_response
+            .set_cooldown_for_test(cooldown);
+    }
+
+    pub fn set_crushable_for_test(&mut self, crushable: bool) {
+        self.seldom
+            .crushable_facts
+            .set_crushable_for_test(crushable);
+    }
+
+    /// The flight attitude's approach toward `angle` (`Fly4CE2E5`).
+    pub fn approach_flight_attitude_for_test(
+        &mut self,
+        distance: i32,
+        slowdown: i32,
+        angle: crate::util::fixed_math::SimFixed,
+    ) {
+        self.flight_attitude.approach(distance, slowdown, angle);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl BuildingPart {
+    pub fn pending_c4_detonation_for_test(&self) -> crate::sim::c4_plant::C4Detonation {
+        self.pending_c4_detonation
+    }
+
+    /// A closed gate, as a gate building's construction leaves it.
+    pub fn install_gate_for_test(&mut self) {
+        self.building_gate = Some(Default::default());
     }
 }

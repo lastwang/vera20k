@@ -37,6 +37,7 @@
 //!   ported: none of these functions has a call or a pointer anywhere in the
 //!   executable (`tools.native_inspect calls` and `find-bytes`).
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
@@ -47,7 +48,7 @@ use super::{
     AiTriggerFeedbackRules, TeamMember, TeamMemberTypeIdentity, member_type_identity,
     script_action_at,
 };
-use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -57,7 +58,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::teams::{team_remove_all_members, team_remove_member};
+use crate::sim::teams::team_remove_member;
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -68,7 +69,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
-use crate::sim::world::gated::DebugTools;
+use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
@@ -100,7 +101,7 @@ pub(super) struct RecruitCandidate {
 /// short TaskForce entries of a class in one update (`TeamClass::AI`'s loop,
 /// `0x006E927A`); see [`Simulation::team_recruit`].
 #[derive(Debug, Default)]
-pub(super) struct RecruitWalks(Vec<RecruitWalk>);
+pub(crate) struct RecruitWalks(Vec<RecruitWalk>);
 
 /// One walk of a house's objects of one class.
 #[derive(Debug)]
@@ -147,7 +148,7 @@ pub(super) fn recruit_pick(
     group: i32,
     recruiter: bool,
     mut can_add: impl FnMut(u64) -> bool,
-    ares: bool,
+    wide: bool,
     vera_only_map: bool,
 ) -> Option<u64> {
     let mut best = -1i64;
@@ -159,7 +160,7 @@ pub(super) fn recruit_pick(
         let distance = crate::util::native_coord::squared_xy_distance_for_map(
             candidate.xy,
             origin,
-            ares,
+            wide,
             vera_only_map,
         );
         let key = if candidate.group != group {
@@ -225,8 +226,8 @@ pub(crate) fn team_type_can_recruit(
         .definitions
         .team_type_ini(team_type_id)
         .is_some_and(|metadata| metadata.autocreate);
-    if (!entity.seldom.base_defense_response.recruitable_a() && !autocreate)
-        || (!entity.seldom.base_defense_response.recruitable_b() && autocreate)
+    if (!entity.recruitable_a() && !autocreate)
+        || (!entity.recruitable_b() && autocreate)
         || current_type.is_some_and(|current| current.priority >= team_type.priority)
     {
         return false;
@@ -318,20 +319,17 @@ pub(crate) fn team_can_add(
         .team_type_id
         .and_then(|id| vm.definitions.team_type_ini(id));
     let autocreate = metadata.is_some_and(|metadata| metadata.autocreate);
-    if !entity.seldom.base_defense_response.recruitable_a() && !autocreate {
+    if !entity.recruitable_a() && !autocreate {
         return None;
     }
     let unloading = script_action_at(vm.definitions.script(team.script_id), team.cursor)
         .is_some_and(|action| action.action_id == 8);
-    if !entity.seldom.base_defense_response.recruitable_b()
-        && autocreate
-        && !(unloading || aircraft)
-    {
+    if !entity.recruitable_b() && autocreate && !(unloading || aircraft) {
         return None;
     }
     let ra2 = rules.ra2();
     // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
-    if !ra2 && entity.seldom.building_entry.seeking() {
+    if !ra2 && entity.seeking_building_entry() {
         return None;
     }
     if !ra2 && (entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some()) {
@@ -426,12 +424,7 @@ pub(crate) fn team_add_member(
             false,
         );
         if call_follow_ups.len() > left {
-            call_follow_ups.push(crate::sim::world::CallFollowUp::TeamJoin {
-                team: team_id,
-                id: entity_id,
-                constrained,
-                slot,
-            });
+            call_follow_ups.team_join(team_id, entity_id, constrained, slot);
             return true;
         }
     }
@@ -527,9 +520,7 @@ pub(crate) fn team_join_member(
             .get(&team_id)
             .expect("the member was linked to this Team just above"),
     );
-    if let Some(entity) = entities.get_mut(entity_id) {
-        entity.assign_object_group(group);
-    }
+    crate::sim::teams::team_member_set_group(entities, entity_id, group);
     //6EA58C..6EA5B0: B3=0 inherits a nonNULL Team Tag on every member;
     //B3=1 requires signed Type+5E0 Passengers>0. The Tag owner preserves
     //the Object attachment when Team+70 is NULL (6EA582..6EA587).
@@ -560,8 +551,8 @@ pub(crate) fn team_join_member(
             alliances,
             &mut *teams,
             houses,
-            map.resolved_terrain.as_ref(),
-            map.overlay_grid.as_ref(),
+            map.resolved_terrain(),
+            map.overlay_grid(),
             ares_firestorm,
             team_id,
             rules,
@@ -571,21 +562,37 @@ pub(crate) fn team_join_member(
         team.altered = true;
         team.just_altered = true;
     }
-    if let Some(entity) = entities.get_mut(entity_id) {
-        // `+0x422` (`0x006EA5F5`).
-        entity
-            .seldom
-            .base_defense_response
-            .set_team_recruitable(recruitable);
-    }
+    // `+0x422` (`0x006EA5F5`).
+    crate::sim::teams::team_member_set_recruitable(entities, entity_id, recruitable);
     true
 }
 
-impl Simulation {
+/// Recruiting over the world.
+pub(crate) trait SimTeamMembership {
+    #[cfg(test)]
+    fn team_remove_member_for_test(
+        &mut self,
+        team_id: u64,
+        entity_id: u64,
+        no_idle: bool,
+        rules: &RuleSet,
+    );
+
+    fn team_recruit(
+        &mut self,
+        team_id: u64,
+        slot: usize,
+        walks: &mut RecruitWalks,
+        prep: Option<&mut super::parallel_team::TeamPassPrep>,
+        rules: &RuleSet,
+    ) -> Option<u64>;
+}
+
+impl SimTeamMembership for Simulation {
     /// [`Simulation::team_remove_member`] with what it leaves applied, as its world
     /// callers do.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn team_remove_member_for_test(
+    #[cfg(test)]
+    fn team_remove_member_for_test(
         &mut self,
         team_id: u64,
         entity_id: u64,
@@ -595,25 +602,7 @@ impl Simulation {
         self.team_remove_member(team_id, entity_id, no_idle);
         self.apply_call_follow_ups_for_test(rules);
     }
-}
 
-/// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
-/// is outside the playfield (`+0x3D5`); an empty team answers true.
-pub(crate) fn team_has_entered_map(
-    entities: &EntityStore,
-    teams: &TeamScriptVm,
-    team_id: u64,
-) -> bool {
-    teams.team(team_id).is_none_or(|team| {
-        team.members().all(|member| {
-            entities
-                .get(member)
-                .is_some_and(|entity| entity.in_playfield())
-        })
-    })
-}
-
-impl Simulation {
     /// `TeamClass::Recruit @ 0x006EAA90` for TaskForce entry `slot`: while
     /// the entry is short (signed), the class array of the entry's type is
     /// searched in construction order for the object nearest the team's
@@ -630,7 +619,7 @@ impl Simulation {
     /// [`CallFollowUp::TeamJoin`](crate::sim::world::CallFollowUp)) wait for
     /// the caller, which applies them right after the call: the next short
     /// entry's search reads slot counts, `Can_Add` and membership again.
-    pub(super) fn team_recruit(
+    fn team_recruit(
         &mut self,
         team_id: u64,
         slot: usize,
@@ -638,7 +627,7 @@ impl Simulation {
         mut prep: Option<&mut super::parallel_team::TeamPassPrep>,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let vm = self.team_script_vm.vm();
+        let vm = self.team_script_vm().vm();
         let team = vm.teams.get(&team_id)?;
         let waypoint = team
             .team_type_id
@@ -649,15 +638,15 @@ impl Simulation {
         // without Map lookup or terrain height; Empty keeps the zone.
         let mut origin = team.zone.map_or([0, 0], |zone| {
             team_target_xy(
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
+                self.entities(),
+                self.voxel_anims(),
+                self.terrain_objects(),
+                self.resolved_terrain(),
                 zone,
             )
         });
         if let Some(cell) = (waypoint >= 0)
-            .then(|| self.session.waypoint_cell(waypoint))
+            .then(|| self.session().waypoint_cell(waypoint))
             .flatten()
             && cell != (0, 0)
         {
@@ -695,7 +684,7 @@ impl Simulation {
         // type, and nothing a recruit reaches (`Add_Member`, the old team's
         // `Remove_Member` and its idle mode) calls them, so no other object
         // can have become one of a TaskForce type in between.
-        let entities = &self.substrate.entities;
+        let entities = self.entities();
         let owned = entities.owned_ids(team.owner, class);
         let of_task_force_type = |member_type: TeamMemberTypeIdentity| {
             entries.iter().any(|entry| entry.member_type == member_type)
@@ -721,10 +710,10 @@ impl Simulation {
         };
         let can_add = |id| {
             team_can_add(
-                self.object_placement_scope.depth(),
-                &self.substrate.entities,
-                &self.interner,
-                self.team_script_vm.vm(),
+                self.object_placement_scope_depth(),
+                self.entities(),
+                self.interner(),
+                self.team_script_vm().vm(),
                 team_id,
                 id,
                 false,
@@ -739,12 +728,12 @@ impl Simulation {
                 entries,
                 entry.member_type,
                 entities,
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
+                self.occupancy(),
+                self.raw_cell_occupation(),
             )
         }) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || preindexed
                         .iter()
                         .copied()
@@ -757,12 +746,12 @@ impl Simulation {
                 group,
                 recruiter,
                 can_add,
-                rules.ares(),
-                self.session.map_exceeds_original_size(),
+                rules.squares_distance_wide(),
+                self.session().map_exceeds_original_size(),
             )
         } else if let Some(typed) = walks.typed(class, owned) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || typed.iter().copied().eq(entities
                         .values()
                         .filter(|entity| {
@@ -779,8 +768,8 @@ impl Simulation {
                 group,
                 recruiter,
                 can_add,
-                rules.ares(),
-                self.session.map_exceeds_original_size(),
+                rules.squares_distance_wide(),
+                self.session().map_exceeds_original_size(),
             )
         } else {
             // Kept only when a later entry of the class may search again.
@@ -800,8 +789,8 @@ impl Simulation {
                 group,
                 recruiter,
                 can_add,
-                rules.ares(),
-                self.session.map_exceeds_original_size(),
+                rules.squares_distance_wide(),
+                self.session().map_exceeds_original_size(),
             );
             if later {
                 walks.keep(class, owned, typed);
@@ -813,6 +802,22 @@ impl Simulation {
         let added = self.team_add_member(team_id, winner, false, rules);
         added.then_some(winner)
     }
+}
+
+/// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
+/// is outside the playfield (`+0x3D5`); an empty team answers true.
+pub(crate) fn team_has_entered_map(
+    entities: &EntityStore,
+    teams: &TeamScriptVm,
+    team_id: u64,
+) -> bool {
+    teams.team(team_id).is_none_or(|team| {
+        team.members().all(|member| {
+            entities
+                .get(member)
+                .is_some_and(|entity| entity.in_playfield())
+        })
+    })
 }
 
 /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar
@@ -838,9 +843,8 @@ pub(crate) fn destroy_team(
 ) {
     let feedback_rules = AiTriggerFeedbackRules::new(&rules.general);
     teams.record_trigger_outcome(team_id, &feedback_rules);
-    team_remove_all_members(
-        &mut substrate.entities,
-        &mut substrate.call_follow_ups,
+    crate::sim::teams::team_release_members(
+        substrate,
         session,
         object_placement_scope,
         teams,
@@ -890,124 +894,5 @@ pub(crate) fn destroy_teams_of_type(
         } else {
             index += 1;
         }
-    }
-}
-
-impl Simulation {
-    /// The applier's call of [`team_add_member`]
-    /// ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)),
-    /// out of line: its owners would widen the applier's frame, which the
-    /// 2 MB Tag chain test bounds in unoptimized builds.
-    #[inline(never)]
-    pub(crate) fn team_add_member(
-        &mut self,
-        team_id: u64,
-        entity_id: u64,
-        constrained: bool,
-        rules: &RuleSet,
-    ) -> bool {
-        team_add_member(
-            self.playfield_bounds(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.object_placement_scope,
-            &self.fog,
-            &self.house_alliances,
-            self.team_script_vm.vm_mut(),
-            &self.houses,
-            &self.map,
-            &self.ares_firestorm,
-            &mut self.trigger_runtime,
-            team_id,
-            entity_id,
-            constrained,
-            rules,
-        )
-    }
-
-    /// The applier's call of [`team_join_member`]
-    /// ([`CallFollowUp::TeamJoin`](crate::sim::world::CallFollowUp::TeamJoin)),
-    /// out of line, as [`Self::team_add_member`].
-    #[inline(never)]
-    pub(crate) fn team_join_member(
-        &mut self,
-        team_id: u64,
-        entity_id: u64,
-        constrained: bool,
-        slot: usize,
-        rules: &RuleSet,
-    ) -> bool {
-        team_join_member(
-            self.playfield_bounds(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.object_placement_scope,
-            &self.fog,
-            &self.house_alliances,
-            self.team_script_vm.vm_mut(),
-            &self.houses,
-            &self.map,
-            &self.ares_firestorm,
-            &mut self.trigger_runtime,
-            team_id,
-            entity_id,
-            constrained,
-            slot,
-            rules,
-        )
-    }
-
-    /// The applier's call of [`destroy_team`]
-    /// ([`CallFollowUp::DestroyTeam`](crate::sim::world::CallFollowUp::DestroyTeam)),
-    /// out of line: its owners would widen the applier's frame, which the
-    /// 2 MB Tag chain test bounds in unoptimized builds.
-    #[inline(never)]
-    pub(crate) fn destroy_team(&mut self, team_id: u64, rules: &RuleSet) {
-        destroy_team(
-            &mut self.substrate,
-            &self.session,
-            &self.object_placement_scope,
-            self.team_script_vm.vm_mut(),
-            &self.houses,
-            &mut self.trigger_runtime,
-            team_id,
-            rules,
-        );
-    }
-
-    /// TAction 5's call of [`destroy_teams_of_type`] (`0x006DEB9A`), out of
-    /// line: its owners would widen the trigger executor's frame, which the
-    /// 2 MB Tag chain test bounds in unoptimized builds.
-    #[inline(never)]
-    pub(crate) fn destroy_teams_of_type(
-        &mut self,
-        team_type: crate::sim::intern::InternedId,
-        rules: &RuleSet,
-    ) {
-        destroy_teams_of_type(
-            &mut self.substrate,
-            &self.session,
-            &self.object_placement_scope,
-            self.team_script_vm.vm_mut(),
-            &self.houses,
-            &mut self.trigger_runtime,
-            team_type,
-            rules,
-        );
     }
 }

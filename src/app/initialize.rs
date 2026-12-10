@@ -204,40 +204,7 @@ fn black_window_background(window: &Window, black: bool) {
     }
 }
 
-/// What the startup error card says about the player's own files.
-#[derive(Debug, Default)]
-pub(crate) struct StartupFiles {
-    /// The config.toml this launch read, or where a new one belongs.
-    pub(crate) config_file: Option<std::path::PathBuf>,
-    /// Why the launch has no game configuration, when it has none.
-    pub(crate) problem: Option<StartupProblem>,
-}
-
-/// Which of the player's own files stopped startup, so the error card does
-/// not send them looking for game files that are fine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StartupProblem {
-    /// config.toml could not be read or parsed.
-    ConfigFile,
-    /// The settings folder or VERA.INI could not be prepared;
-    /// the folder, when it is known.
-    Settings(Option<std::path::PathBuf>),
-}
-
-impl StartupProblem {
-    /// Where a failed [`GameConfig::load`] stopped: the file itself, or the
-    /// settings folder it names or defaults to.
-    pub(crate) fn of_config_load(error: &anyhow::Error) -> Self {
-        if error
-            .downcast_ref::<crate::util::config::ConfigFileError>()
-            .is_some()
-        {
-            Self::ConfigFile
-        } else {
-            Self::Settings(None)
-        }
-    }
-}
+pub(crate) use crate::app::startup::{StartupFiles, StartupProblem};
 
 /// Keep the first actionable failure while still constructing the error-screen state.
 fn startup_asset_or_error<T>(result: Result<T>, error: &mut Option<String>) -> Option<T> {
@@ -380,6 +347,9 @@ impl App {
         // An online room's pinned edition (`[Relay] Room`), which this launch
         // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
         spawn_ra2: Option<bool>,
+        // The own game folder of a launch from the app bundle or the
+        // AppImage, which set up its game folder (`app_bundle`).
+        own_game_folder: Option<std::path::PathBuf>,
     ) -> Result<InitializationStep> {
         // One parsed retail profile snapshot yields two ordered products: the
         // independent frontend size selected after the early Video read, and the later
@@ -396,7 +366,12 @@ impl App {
             })
             .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)))
             .and_then(|config| {
-                if capture_dimensions.is_none() {
+                // VERA.INI waits for the game: written before it, an empty one
+                // would stand for an import of the game folder's RA2MD.INI that
+                // never happened.
+                if capture_dimensions.is_none()
+                    && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+                {
                     let imported =
                         crate::app::persistence::profile_file::import_legacy(&config.paths);
                     if let Err(error) = imported {
@@ -438,6 +413,14 @@ impl App {
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
             problem: startup_problem,
+            // Also a copy there that does not load, as one still being made.
+            own_game_folder: own_game_folder.filter(|own| {
+                game_config.as_ref().is_some_and(|config| {
+                    let ra2_dir = &config.paths.ra2_dir;
+                    ra2_dir.starts_with(own)
+                        || !crate::assets::asset_manager::holds_master_archives(ra2_dir)
+                })
+            }),
         };
         let mut options_load = select_startup_options_load(
             capture_dimensions,
@@ -492,8 +475,13 @@ impl App {
         };
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
+        for (name, limit) in options_profile.superweapon_limits() {
+            personal_rules.set_superweapon_limit_for(name, i32::from(*limit));
+        }
+        personal_rules.set_fix_original_bugs(options_profile.fix_original_bugs());
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
         personal_rules.set_original_ai(options_profile.original_ai());
+        personal_rules.set_per_factory_queues(options_profile.effective_per_factory_queues());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         // The Ares setting holds for the whole launch, as the mod does.
         let ares_setting = spawn_ares.unwrap_or(options_profile.ares());
@@ -924,7 +912,7 @@ impl App {
             None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
         let outcome_banner_art = startup_asset_manager.as_ref().and_then(|assets| {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build(
                 &gpu,
                 &batch_renderer,
                 assets,
@@ -1207,7 +1195,7 @@ impl App {
                 let mut startup_tooltips = crate::ui::tooltips::TooltipService::new();
                 let mut startup_target_lines =
                     crate::app::presentation::target_lines::TargetLineState::default();
-                crate::app::persistence::options::apply_presentation_option_gates(
+                crate::app::presentation::target_lines::apply_presentation_option_gates(
                     &mut startup_target_lines,
                     &mut startup_tooltips,
                     &startup_in_game_options,
@@ -1293,12 +1281,14 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
-                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
-                            high_terrain_lift,
-                        ),
+                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
                         match_presentation:
                             crate::app::presentation::state::MatchPresentationState {
+                                frame_cache:
+                                    crate::app::presentation::frame_cache::PresentationFrameCache::new(
+                                        high_terrain_lift,
+                                    ),
                                 sinking_waterlines: Default::default(),
                                 voxel_images: Default::default(),
                                 zshape_skips: Default::default(),
@@ -1401,6 +1391,8 @@ impl App {
                                     ..Default::default()
                                 },
                                 sw_sidebar_art: None,
+                                per_factory_bar: Default::default(),
+                                left_sw_bar: Default::default(),
                                 beacon_art: None,
                                 shroud_buffer: None,
                                 theater_name: "TEMPERATE".to_string(),
@@ -1649,10 +1641,10 @@ impl App {
                     crate::app::loading::pump::begin_loading(&mut state, request);
                 }
 
-                crate::app::mods::finish_start(
-                    &mut state.frontend,
-                    &state.process_assets,
-                    external_launch,
+                state.frontend.mods.finish_start(
+                    state.frontend.main_menu_shell_error.is_some(),
+                    state.process_assets.has_native_rules(),
+                    external_launch || state.frontend.screen != GameScreen::MainMenu,
                 );
                 Ok(InitializationStep::Ready(Box::new(state), Vec::new()))
             })

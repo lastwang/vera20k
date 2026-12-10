@@ -100,7 +100,7 @@ fn award_kill_experience(
         // NPATCH (#2982, NPExt changelog item 66): FireAt already advanced the
         // index past the shooter, so stock pays the NEXT one in line. The
         // shooter is the rotation slot one step back.
-        let occupant = if rules.npatch_fixes() {
+        let occupant = if rules.credits_garrison_shooter() {
             combat_weapon::garrison_shooter_id(killer, killer_type)
         } else {
             combat_weapon::firing_occupant_id(killer, killer_type)
@@ -938,7 +938,7 @@ pub struct KillRecord {
 
 impl KillRecord {
     /// The house credited with the kill.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) const fn killer(self) -> Option<InternedId> {
         self.killed_by
     }

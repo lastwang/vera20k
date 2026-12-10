@@ -1164,12 +1164,15 @@ pub(crate) fn build_control_group_status_instances(
     sw: f32,
     sh: f32,
 ) -> BTreeMap<u64, StatusTextOverlayInstances> {
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let (Some(sim), Some(frame), Some(rules)) = (
         match_state
             .sim_runtime
             .presentation()
             .map(|runtime| &runtime.simulation),
-        match_state.sim_runtime.frame(),
+        frame.as_deref(),
         rules,
     ) else {
         return BTreeMap::new();
@@ -1255,7 +1258,9 @@ pub(crate) fn build_building_status_render_instances(
         let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
             continue;
         };
-        let primary = sim.production().is_primary_factory(entity.stable_id());
+        // VERA `PerFactoryQueues=yes` has no primary factory.
+        let primary = !rules.general.per_factory_queues
+            && sim.production().is_primary_factory(entity.stable_id());
         // VERA's Super Weapon Building Timers (the hotkey switch): one line
         // per Super this building provides, on every House's buildings whether
         // or not they are selected — an enemy's silo counting down is what
@@ -1552,7 +1557,10 @@ pub(crate) fn build_building_status_instances(
         return BuildingStatusTextInstances::default();
     };
     let sim = &runtime.simulation;
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return BuildingStatusTextInstances::default();
     };
     // The local player comes from the world this frame draws, not from
@@ -1572,7 +1580,7 @@ pub(crate) fn build_building_status_instances(
     let zoom = match_state.input.zoom_level;
     build_building_status_render_instances(
         sim,
-        frame,
+        &frame,
         body_opportunities,
         current_house,
         &match_state.match_presentation.house_color_map,
@@ -3741,8 +3749,8 @@ fn active_cursor_id(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         settings,
         targets,
     );
@@ -3776,7 +3784,7 @@ pub(crate) fn shown_cursor_id(
     let targets = CursorTargets::read(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     active_cursor_id(
         platform,
@@ -3810,7 +3818,7 @@ pub(crate) fn static_default_cursor(
         shell_art,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) {
         return false;
@@ -3818,7 +3826,7 @@ pub(crate) fn static_default_cursor(
     let targets = CursorTargets::read(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     active_cursor_id(
         platform,
@@ -3865,7 +3873,7 @@ pub(crate) fn build_software_cursor_instances(
         shell_art,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) || !match_state.input.cursor_visibility.is_visible()
     {
@@ -3901,7 +3909,7 @@ pub(crate) fn build_software_cursor_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
         )

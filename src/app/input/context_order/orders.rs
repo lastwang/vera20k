@@ -514,9 +514,12 @@ fn emit_resolved_order_voice(
     };
     //6FFCEA..6FFCEF passes the committed Attack argument to VoiceAttack,
     // before event encoding. A Move destination and the actor's old TarCom
-    // are different owners; neither supplies this argument.
+    // are different owners; neither supplies this argument. VoiceMove reads
+    // an object target only for Phobos' Carryall VoicePickup, which the
+    // accepted Tote command gives as its destination.
     let target = match &envelope.payload {
         Command::Attack { target_id, .. } => Some(TargetKind::Entity(*target_id)),
+        Command::MoveToObject { target_id, .. } => Some(TargetKind::Entity(*target_id)),
         Command::ForceAttackCell {
             target_rx,
             target_ry,
@@ -640,7 +643,7 @@ pub(super) fn finish_order(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let mut selected = selected_stable_ids_in_order(
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );

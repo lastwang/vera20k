@@ -29,7 +29,7 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 
 use super::merge_passes;
-use super::terrain_picture::{
+use crate::app::terrain_picture::{
     GroundFrame, TERRAIN_STREAMS, TerrainDraws, TerrainInputs, TerrainStep,
 };
 
@@ -118,7 +118,7 @@ fn draw_sidebar_surface(
     encode_radar_pictures(renderer, &mut match_state.match_presentation, encoder);
     // The column's text draws here only where its pixels are the window's.
     let text_in_surface = matches!(
-        crate::app::presentation::sidebar_surface::column_text(
+        crate::app::presentation::window_ui::sidebar_column_text(
             platform,
             renderer,
             &frontend.screen,
@@ -129,7 +129,7 @@ fn draw_sidebar_surface(
     );
     let side_index = crate::app::presentation::sidebar_render::current_sidebar_side(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let presentation = &match_state.match_presentation;
     let chrome = presentation
@@ -1029,7 +1029,7 @@ pub(super) fn dispatch_draw_passes(
     // Ares Tactical_Draw_FlyingStrings hooks 6D4684, right after the radial
     // indicators 6D467F and before BeaconManager 6D46B6, and draws the copied
     // signed credit labels (->10064430) with the shared GAME.FNT passthrough.
-    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(|rules| rules.ares())
     {
         draw_pooled_ui_passthrough(
@@ -1310,7 +1310,7 @@ pub(super) fn dispatch_draw_passes(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )
         .map(|atlas| &atlas.texture),
@@ -1359,7 +1359,7 @@ pub(super) fn dispatch_draw_passes(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
         );
@@ -1384,7 +1384,7 @@ pub(super) fn dispatch_draw_passes(
     // and its frame-pixel text. Normal matches never set this flag, so their
     // sidebar is unchanged.
     #[cfg(feature = "telemetry-dashboard")]
-    let map_picture = renderer.spectator_view_size.is_some();
+    let map_picture = renderer.spectator_view_size().is_some();
     #[cfg(not(feature = "telemetry-dashboard"))]
     let map_picture = false;
     if !map_picture {
@@ -1416,7 +1416,7 @@ pub(super) fn dispatch_draw_passes(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                     ),
                 ),
@@ -1430,7 +1430,7 @@ pub(super) fn dispatch_draw_passes(
         // The column's text, where its copy would resample it, over the copy
         // within the column (`sidebar_surface::column_text`).
         if let crate::app::presentation::sidebar_surface::ColumnText::Frame(_) =
-            crate::app::presentation::sidebar_surface::column_text(
+            crate::app::presentation::window_ui::sidebar_column_text(
                 platform,
                 renderer,
                 &frontend.screen,
@@ -1471,7 +1471,7 @@ pub(super) fn dispatch_draw_passes(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         );
         draw_pooled_ui(
@@ -1531,6 +1531,120 @@ pub(super) fn dispatch_draw_passes(
             Some(renderer.bit_font.atlas()),
             "sw_sidebar_text",
         );
+    }
+    // Experimental C&C 3-style Left Support Powers & Superweapons Sidebar.
+    // Drawn via `draw_pooled_ui_passthrough` (UI camera, no depth test) so it
+    // stays screen-fixed in exact painter's order above the battlefield and
+    // below messages/tooltips.
+    {
+        let presentation = &match_state.match_presentation;
+        let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+        );
+        let panel_solid = presentation
+            .selection_overlay
+            .as_ref()
+            .map(|o| o.white_texture());
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            panel_solid,
+            "left_sw_chrome_fill",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            presentation
+                .sidebar_cameo_atlas
+                .as_ref()
+                .map(|atlas| atlas.sidebar_texture()),
+            "left_sw_cameo",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            chrome.and_then(|atlas| atlas.gclock_texture.as_ref()),
+            "left_sw_gclock",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            renderer.bit_font.darken_texture(),
+            "left_sw_overlay",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "left_sw_text",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            panel_solid,
+            "left_sw_badge_fill",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "left_sw_badge_text",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "left_sw_chrome_text",
+        );
+    }
+    // VERA `PerFactoryQueues=yes`: the bottom production bar over the
+    // command bar, in painter's order: fills, the plate's tab art, cameos,
+    // overlays and text, then the hover card. Screen-fixed, without the depth
+    // test, so the battlefield's depth never cuts it.
+    {
+        let presentation = &match_state.match_presentation;
+        let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            ),
+        );
+        let solid = presentation
+            .selection_overlay
+            .as_ref()
+            .map(|overlay| overlay.white_texture());
+        let cameos = presentation
+            .sidebar_cameo_atlas
+            .as_ref()
+            .map(|atlas| &atlas.texture);
+        let font = Some(renderer.bit_font.atlas());
+        for (lane, texture) in [
+            ("per_factory_fill", solid),
+            ("per_factory_art", chrome.map(|atlas| &atlas.texture)),
+            ("per_factory_cameo", cameos),
+            ("per_factory_over", solid),
+            ("per_factory_text", font),
+            ("per_factory_card_fill", solid),
+            ("per_factory_card_cameo", cameos),
+            ("per_factory_card_text", font),
+        ] {
+            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, lane);
+        }
     }
     // The message rows' black boxes: native rows render through the shared
     // text engine with the row's opaque-background style, which fills a black

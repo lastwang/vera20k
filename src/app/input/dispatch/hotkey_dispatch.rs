@@ -153,7 +153,7 @@ fn execute_type_select_tap(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             &match_state.input.selection_order,
             match_state.input.selection_order_pending,
@@ -170,7 +170,7 @@ fn execute_type_select_tap(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
             match_state.input.type_select.across_map,
@@ -220,9 +220,10 @@ pub(crate) fn handle_hotkey_pressed(
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
 ) {
-    if crate::app::match_runtime::network_failure::pending(
+    if crate::app::match_runtime::sim_tick::network_failure_pending(
         &state.frontend.screen,
-        &state.match_state,
+        state.match_state.frame_stopped,
+        &state.match_state.sim_runtime,
     ) {
         return;
     }
@@ -316,7 +317,7 @@ fn handle_hotkey_pressed_inner(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -581,9 +582,8 @@ pub(super) fn centre_placement_on_factory(
     settings: &RetailOptionsProfile,
     factory: u64,
 ) {
-    use crate::app::match_runtime::sim_tick::{
-        FoundationCentre, update_building_placement_preview,
-    };
+    use crate::app::input::camera::update_building_placement_preview;
+    use crate::app::match_runtime::sim_tick::FoundationCentre;
     let Some(cell) = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         let location =
@@ -883,7 +883,7 @@ fn dispatch_retail_hotkey(
                 );
                 // With a building armed, its foundation follows the cursor's
                 // new Cell (`Center_View_On_Radar_Event`, `0x00734200`).
-                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                crate::app::input::camera::update_building_placement_preview(
                     platform,
                     renderer,
                     frontend,
@@ -1116,7 +1116,7 @@ fn dispatch_retail_hotkey(
             if crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.keys_enabled)
                 && let Some(entry) = crate::app::presentation::sw_sidebar::positional_entry(
@@ -1145,7 +1145,7 @@ fn dispatch_retail_hotkey(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets.audio_catalog(),
                     &mut audio.sfx_player,
@@ -1157,7 +1157,7 @@ fn dispatch_retail_hotkey(
             if crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.toggle_key_enabled)
                 && crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation)
@@ -1166,7 +1166,7 @@ fn dispatch_retail_hotkey(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets.audio_catalog(),
                     &mut audio.sfx_player,
@@ -1275,7 +1275,10 @@ fn dispatch_retail_hotkey(
             *help = !*help;
             let on = *help;
             settings.show_convenience_help(on);
-            match_state.sim_runtime.show_status_rows(on);
+            match_state
+                .match_presentation
+                .frame_cache
+                .show_status_rows(&match_state.sim_runtime, on);
             crate::app::persistence::options::persist_options_profile(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
@@ -1299,7 +1302,7 @@ fn dispatch_retail_hotkey(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1310,7 +1313,10 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
         // VERA: the next left click names the guard zone (ground defense / air patrol).
         HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
-        // VERA: the selected factories take turns being primary.
+        // VERA: the selected factories take turns being primary; with
+        // `PerFactoryQueues=yes` there is no primary factory.
+        HotkeyCommand::RotatePrimary
+            if crate::app::input::per_factory::is_enabled(&match_state.sim_runtime) => {}
         HotkeyCommand::RotatePrimary => {
             let mut sounds = UiSounds::default();
             crate::app::input::primary_rotation::hotkey_pressed(
@@ -1329,7 +1335,7 @@ fn dispatch_retail_hotkey(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1379,7 +1385,7 @@ fn dispatch_retail_hotkey(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets.audio_catalog(),
                     &mut audio.sfx_player,
@@ -1408,7 +1414,7 @@ fn dispatch_retail_hotkey(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1452,7 +1458,7 @@ fn dispatch_retail_hotkey(
         }
     }
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -1530,6 +1536,34 @@ pub(crate) fn run_window_command(
     platform.window.request_redraw();
 }
 
+/// Restrict a multi-silo superweapon view to the readiness of the clicked silo
+/// (`building_id`) so clicking a still-charging silo `#2` refuses cleanly via
+/// the native/Ares refusal path instead of firing ready silo `#1`.
+pub(crate) fn mask_view_for_silo(
+    view: &mut crate::sim::superweapon::SuperWeaponView,
+    building_id: Option<u64>,
+    ares: bool,
+) {
+    let Some(bid) = building_id else {
+        return;
+    };
+    if view.building_shots.len() < 2 {
+        return;
+    }
+    let shot_ready = view
+        .building_shots
+        .iter()
+        .find(|shot| shot.building_id == bid)
+        .is_some_and(|shot| shot.is_ready);
+    if !shot_ready {
+        view.is_ready = false;
+        view.can_fire = false;
+        if ares && view.ares_refusal.is_none() {
+            view.ares_refusal = Some(crate::sim::superweapon::AresCameoRefusal::NotReady);
+        }
+    }
+}
+
 /// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
 /// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
 /// they pass `gui_sound: false`.
@@ -1548,8 +1582,44 @@ pub(super) fn press_super_weapon(
     right: bool,
     gui_sound: bool,
 ) {
+    press_super_weapon_slot(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        section,
+        None,
+        right,
+        gui_sound,
+    );
+}
+
+/// A superweapon cameo press optionally scoped to a specific silo building id
+/// (used by the experimental Left Support Powers bar's 1-building-1-slot grid).
+pub(super) fn press_super_weapon_slot(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    section: &str,
+    building_id: Option<u64>,
+    right: bool,
+    gui_sound: bool,
+) {
     let ares =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
     let selection = (|| {
         let runtime = match_state.sim_runtime.runtime()?;
@@ -1557,9 +1627,12 @@ pub(super) fn press_super_weapon(
         let rules = &runtime.resources.rules;
         let owner = sim.control_projection().local_command_house()?;
         let type_id = sim.interner().get(section)?;
-        let view = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner)
+        let mut view = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner)
             .into_iter()
             .find(|view| view.type_id == type_id)?;
+        if !right {
+            mask_view_for_silo(&mut view, building_id, ares);
+        }
         Some((view, rules.super_weapon(section)?.action.clone()))
     })();
     let click = super::superweapon_cameo::press(
@@ -1586,7 +1659,7 @@ pub(super) fn press_super_weapon(
             let cue = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .and_then(|rules| {
                 rules
@@ -1599,6 +1672,10 @@ pub(super) fn press_super_weapon(
             }
         }
         super::superweapon_cameo::SuperWeaponClick::Target => {
+            match_state
+                .input
+                .armed_super_weapon_building
+                .arm(section, building_id);
             queue_selection_snapshot_command(
                 platform,
                 renderer,
@@ -1620,7 +1697,7 @@ pub(super) fn press_super_weapon(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 )
                 .and_then(|rules| rules.super_weapon(section))
                 .and_then(|sw| sw.select_target_eva.clone())
@@ -1632,16 +1709,22 @@ pub(super) fn press_super_weapon(
             }
         }
         super::superweapon_cameo::SuperWeaponClick::Launch(sw_type_id) => {
+            match_state.input.armed_super_weapon_building.clear();
             if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
-                crate::app::input::commands::queue_super_weapon_click(
+                crate::app::input::commands::queue_super_weapon_click_from_building(
                     match_state,
                     &owner,
                     sw_type_id,
+                    building_id,
                     (0, 0),
                 );
             }
         }
-        _ => {}
+        _ => {
+            if right {
+                match_state.input.armed_super_weapon_building.clear();
+            }
+        }
     }
     if ares
         && click == super::superweapon_cameo::SuperWeaponClick::Refused
@@ -1652,7 +1735,7 @@ pub(super) fn press_super_weapon(
             && let Some(cue) = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .and_then(|rules| rules.super_weapon(section))
             .and_then(|sw| sw.impatient_eva.clone())
@@ -1729,7 +1812,7 @@ pub(crate) fn dispatch_command_bar(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1755,7 +1838,7 @@ pub(crate) fn dispatch_command_bar(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1789,7 +1872,7 @@ pub(crate) fn dispatch_command_bar(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1905,7 +1988,7 @@ pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -2036,7 +2119,7 @@ fn jump_camera_to_base(
             .simulation
             .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| {
                 runtime
                     .simulation

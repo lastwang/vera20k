@@ -1352,7 +1352,7 @@ impl EntityStore {
     /// How many lookups by id the store has answered, and how many of them
     /// through the id index rather than the focused slot (test builds only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn lookups(&self) -> (u64, u64) {
+    pub fn lookups_for_test(&self) -> (u64, u64) {
         let count = |counter: &std::sync::atomic::AtomicU64| {
             counter.load(std::sync::atomic::Ordering::Relaxed)
         };
@@ -1378,7 +1378,7 @@ impl EntityStore {
     /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
     /// entity to a different owner.
     #[inline]
-    pub(crate) const fn owner_changes(&self) -> u64 {
+    pub const fn owner_changes(&self) -> u64 {
         self.owner_changes
     }
 
@@ -2184,6 +2184,11 @@ impl EntityStore {
         self.read_col_of(stable_id, HotComponents::turret_anim_frame)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cached_spatial_threat_for_test(&self, stable_id: u64) -> Option<i32> {
+        self.cached_spatial_threat(stable_id)
+    }
+
     /// `stable_id`'s `SpatialThreat` (`Techno+0x508`).
     #[inline]
     pub(crate) fn cached_spatial_threat(&self, stable_id: u64) -> Option<i32> {
@@ -2756,6 +2761,14 @@ impl EntityStore {
         Some((entity, self.cols.hot.produce_cash_mut(slot)))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn get_mut_with_passive_scan_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut PassiveScan)> {
+        self.get_mut_with_passive_scan(stable_id)
+    }
+
     /// Borrow both the entity and its `PassiveScan` column disjointly.
     #[inline]
     pub(super) fn get_mut_with_passive_scan(
@@ -2774,6 +2787,14 @@ impl EntityStore {
         let slot = self.slot(stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.stage_mut(slot))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn get_mut_with_stage_for_test(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut StageClass)> {
+        self.get_mut_with_stage(stable_id)
     }
 
     /// Borrow both the entity and its `StageClass` column disjointly.
@@ -2996,6 +3017,15 @@ impl EntityStore {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn mover_facts_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
         self.mover_facts_mut(stable_id)
+    }
+
+    /// Install object `stable_id`'s `OmniCrushResistant=` fact; false when
+    /// the object is not stored.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_omni_crush_resistant_for_test(&mut self, stable_id: u64, value: bool) -> bool {
+        self.mover_facts_mut(stable_id)
+            .map(|facts| facts.set_omni_crush_resistant_for_test(value))
+            .is_some()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -3633,18 +3663,18 @@ impl EntityStore {
             .filter(|&id| self.category_of(id) == Some(EntityCategory::Unit))
     }
 
-    pub(crate) fn building_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn building_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.building_registry.get(index).copied()
     }
-    pub(crate) fn building_registry_len(&self) -> usize {
+    pub fn building_registry_len(&self) -> usize {
         self.cols.building_registry.len()
     }
 
-    pub(crate) fn foot_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn foot_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.foot_registry.get(index).copied()
     }
 
-    pub(crate) fn foot_registry_len(&self) -> usize {
+    pub fn foot_registry_len(&self) -> usize {
         self.cols.foot_registry.len()
     }
 

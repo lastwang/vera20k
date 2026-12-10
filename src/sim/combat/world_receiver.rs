@@ -207,7 +207,9 @@ fn respond_to_base_attack(
             .get(victim_id)
             .expect("response victim represented");
         let last_attacker_house_index = houses.get(&victim.owner()).map_or(-1, |house| {
-            house.strategy_emergency().last_attacker_house_index()
+            house
+                .strategy_emergency()
+                .last_attacker_house_index_for_test()
         });
         fixture
             .trace
@@ -2442,16 +2444,7 @@ fn commit_entity(
             .get(target_id)
             .is_some_and(|target| target.category() != EntityCategory::Structure)
         {
-            world.team_script_vm.team_took_damage(
-                &world.substrate.occupancy,
-                &world.substrate.entities,
-                &world.substrate.voxel_anims,
-                &world.interner,
-                &world.terrain_objects,
-                &world.house_alliances,
-                world.map.resolved_terrain.as_ref(),
-                world.map.overlay_grid.as_ref(),
-                world.session.binary_frame(),
+            world.team_took_damage(
                 target_id,
                 (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
                 rules,

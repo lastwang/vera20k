@@ -7,19 +7,18 @@ use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
-use crate::rules::jumpjet_params::JumpjetParams;
+use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::phobos_switch::phobos_read;
 use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
-#[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
 use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
-use super::{InfantryPips, ObjectCategory, ObjectType};
+use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
     PipScale, SLAVES_NUMBER_LIMIT, SPAWNS_NUMBER_LIMIT, TargetZoneScanType, VhpScan,
     WEAPON_SLOT_COUNT,
@@ -49,6 +48,17 @@ impl ObjectType {
     /// owner (`native_processing`) reads keep their constructor values here;
     /// `RuleSet::from_processed_rules` publishes that owner's retained result.
     pub fn from_ini_section(id: &str, section: &IniSection, category: ObjectCategory) -> Self {
+        Self::from_ini_section_with_defaults(id, section, category, &JumpjetDefaults::default())
+    }
+
+    /// Phobos: the same reader with the game's `[JumpjetControls]` defaults
+    /// for every absent per-type jumpjet key.
+    pub fn from_ini_section_with_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
@@ -61,6 +71,12 @@ impl ObjectType {
         // its unset default only at use: `SelfHealGainType::NoHeal` must stay
         // distinct from an absent key.
         let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
+        if category == ObjectCategory::Aircraft {
+            // Phobos `AircraftTypeExt::LoadFromINIFile` reads `VoicePickup`
+            // here; the probe makes the key itself select Phobos. The fixed
+            // SOUNDMD binder resolves the cue in `bind_order_voice_references`.
+            let _ = phobos_read(|| section.read_name("VoicePickup", 0x80));
+        }
         // BuildingType45FE50: Hospital, Armory460B03, then the three
         // barracks readers460B1D/37/51. Each starts at constructor0 and folds
         // reached layer values with the live byte as the next pass's default.
@@ -363,6 +379,16 @@ impl ObjectType {
             } else {
                 None
             },
+            start_facing: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("StartFacing", None))
+            } else {
+                None
+            },
+            start_facing_random: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("StartFacing.Random", None))
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively
@@ -395,13 +421,15 @@ impl ObjectType {
                 None
             },
             // Phobos keeps this in AircraftTypeExt, so a non-aircraft section
-            // carries no value even when it repeats the key.
-            #[cfg(feature = "phobos")]
-            fly_no_wobbles: if category == ObjectCategory::Aircraft {
-                section.read_phobos_nullable_bool("FlyNoWobbles", None)
-            } else {
-                None
-            },
+            // carries no value even when it repeats the key. The reader opens
+            // the Phobos scope: the key itself is what switches Phobos on.
+            fly_no_wobbles: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("FlyNoWobbles", None)
+                } else {
+                    None
+                }
+            }),
             laser_target_color: phobos_read(|| {
                 section.read_phobos_nullable_int("LaserTargetColor", None)
             }),
@@ -493,6 +521,12 @@ impl ObjectType {
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
             }),
+            area_guard_range: phobos_read(|| {
+                section.read_phobos_nullable_leptons("AreaGuardRange", None)
+            }),
+            max_guard_range: phobos_read(|| {
+                section.read_phobos_leptons("MaxGuardRange", DEFAULT_MAX_GUARD_RANGE_LEPTONS)
+            }),
             ai_planning_count: crate::rules::npatch_switch::npatch_read(|| {
                 building_int(section, category, "AIPlanningCount") & 0xFF
             }),
@@ -517,6 +551,15 @@ impl ObjectType {
             // accumulates these keys over every reached pass.
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
+            phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("FallingDownDamage", None)
+            }),
+            phobos_falling_down_damage_water: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("FallingDownDamage.Water", None)
+            }),
+            phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("FallingDownDamage.AllowEMP", None)
+            }),
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
@@ -549,6 +592,7 @@ impl ObjectType {
             voice_enter: None,
             ares_voice_repair: None,
             voice_capture: None,
+            voice_pickup: None,
             prevent_attack_move: section.read_bool("PreventAttackMove", false),
             voice_die: section
                 .read_sound_list("VoiceDie")
@@ -730,7 +774,6 @@ impl ObjectType {
             super_weapon2: section.read_name("SuperWeapon2", 0x20).map(str::to_owned),
             super_weapon_per_building: section.read_bool("SuperWeaponPerBuilding", false),
             additional_super_weapons: Vec::new(),
-            #[cfg(feature = "phobos")]
             ore_gathering: PhobosOreGathering::default(),
             nuke_silo: section.read_bool("NukeSilo", false),
             charged_anim_time: section.read_float("ChargedAnimTime", 999.0),
@@ -738,6 +781,27 @@ impl ObjectType {
             gap_generator: section.read_bool("GapGenerator", false),
             radar: section.read_bool("Radar", false),
             radar_invisible: section.read_bool("RadarInvisible", false),
+            radar_invisible_to_house: crate::rules::phobos_switch::phobos_read(|| {
+                // Phobos `Nullable<AffectedHouse>` (`allowNone=false`): every
+                // rules pass replaces the value; an empty pass keeps it,
+                // `<default>` resets it and an unknown token is ignored.
+                // Phobos also resets on a whitespace-only pass, which VERA's
+                // INI parser trims to empty. With no value the use site asks
+                // for enemies, as stock `RadarInvisible` plays.
+                section.read_string_with(
+                    "RadarInvisibleToHouse",
+                    2048,
+                    crate::rules::phobos_shields::AffectedHouse::ENEMIES,
+                    |current, raw| {
+                        if raw.eq_ignore_ascii_case("<default>") {
+                            crate::rules::phobos_shields::AffectedHouse::ENEMIES
+                        } else {
+                            crate::rules::phobos_shields::AffectedHouse::parse(raw)
+                                .unwrap_or(current)
+                        }
+                    },
+                )
+            }),
             radar_visible: section.read_bool("RadarVisible", false),
             insignificant: section.read_bool("Insignificant", false),
             to_protect: section.read_bool("ToProtect", false),
@@ -920,7 +984,34 @@ impl ObjectType {
             // the parameter copy at `0x0054AD30` reads `+0xD70`..`+0xD8C` off
             // the type — so carrying them on every `ObjectType`, as
             // `TechnoTypeClass` does, changes nothing for other locomotors.
-            jumpjet_params: JumpjetParams::from_ini_section(section),
+            jumpjet_params: JumpjetParams::from_ini_section_with_defaults(
+                section,
+                &jumpjet_defaults.params,
+            ),
+            jumpjet_params_stock: JumpjetParams::from_ini_section(section),
+            jumpjet_climb_ignore_building: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetClimbIgnoreBuilding", None)
+                    .unwrap_or(jumpjet_defaults.climb_ignore_building)
+            }),
+            jumpjet_rotate_on_crash: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetRotateOnCrash", None)
+                    .unwrap_or(jumpjet_defaults.rotate_on_crash)
+            }),
+            jumpjet_allow_layer_deviation: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetAllowLayerDeviation", None)
+                    .unwrap_or(jumpjet_defaults.allow_layer_deviation)
+            }),
+            jumpjet_crash_rot: phobos_read(|| {
+                section
+                    .read_phobos_nullable_int("CrashROT", None)
+                    .unwrap_or(-1)
+            }),
+            no_turret_track_target: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoTurret.TrackTarget", None)
+            }),
 
             // Crush properties. `Crushable=` is the one key whose default is
             // category-dependent: the ObjectTypeClass constructor clears the
@@ -1221,8 +1312,14 @@ impl ObjectType {
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,
+            refinery_use_normal_active_anim: false,
             custom_palette: None,
             reveal_to_all: section.read_bool("RevealToAll", false),
+            reveal_to_all_radius: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("RevealToAll.Radius", None))
+            } else {
+                None
+            },
 
             // Naval flags
             water_bound: {

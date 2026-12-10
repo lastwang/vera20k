@@ -100,7 +100,6 @@ fn production_scenario_mode_reads_stay_behind_admission() {
     const COMPLETED_CHAINS: &[&str] = &[
         "sim/ai_base_building.rs",
         "sim/ai_base_site.rs",
-        "sim/ai_team_creation.rs",
         "sim/ares_tiberium_storage.rs",
         "sim/base_plan.rs",
         "sim/combat/base_defense_response/admission.rs",
@@ -120,6 +119,7 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/production/production_repair.rs",
         "sim/production/production_sell.rs",
         "sim/team_script_vm/actions.rs",
+        "sim/team_script_vm/ai_team_creation.rs",
         "sim/team_script_vm/membership.rs",
         "sim/team_script_vm/reinforcements.rs",
         "sim/world/aircraft_fire_location.rs",
@@ -632,6 +632,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/house_diplomacy.rs", 1),
                 ("sim/miner/ore_scan.rs", 1),
                 ("sim/production/factory_lifecycle.rs", 4),
+                // The per-factory QUEUE's local begin notice, as the stock
+                // PRODUCE's (`enqueue_selected`): sidebar feedback only.
+                ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
@@ -1598,7 +1601,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 465;
+const KNOT_COUNT: usize = 459;
 /// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
 /// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
 /// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
@@ -2303,6 +2306,9 @@ fn object_pass_functions_take_the_owners_they_use() {
     const MODULE_HOST: &str = "the attached `vera20k-sim-ext` driver runs the module's handler, \
                                whose `vera:sim` host imports may read and write any owner of the \
                                world (docs/en/wasm-modules)";
+    const TEAM_SCRIPTS: &str = "the attached team scripts bring a trigger's reinforcement team: \
+                                they build its members, place or chronoshift them and start \
+                                its script, across the world's owners";
     const WHOLE: &[(&str, &str)] = &[
         (
             "sim/ext_state/mod.rs:Simulation::apply_module_offer",
@@ -2312,6 +2318,10 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/ext_state/mod.rs:Simulation::raise_module_event",
             MODULE_HOST,
+        ),
+        (
+            "sim/world/team_entries.rs:Simulation::team_reinforcements",
+            TEAM_SCRIPTS,
         ),
     ];
     // Functions that hand the world to code the scan cannot follow, where that
@@ -3055,18 +3065,19 @@ fn owner_type_verdict(
 }
 
 /// The world keeps its teams as a boxed `sim::teams::TeamRoster`. Only the
-/// team scripts' own code takes the team scripts back out of that box (`vm`,
-/// `vm_mut`); every other module asks the trait.
+/// team scripts' own code takes the box to change (`team_script_vm_mut`) or
+/// the team scripts back out of it (`vm`, `vm_mut`); every other module asks
+/// the trait through the world's own entries.
 #[test]
 fn team_script_vm_handle_stays_with_the_team_scripts() {
-    const TEAM_SCRIPTS: &[&str] = &[
-        "sim/team_script_vm/",
-        "sim/team_script_vm.rs",
-        "sim/ai_team_creation.rs",
-    ];
+    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/"];
     let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
         .into_iter()
-        .filter(|(_, code)| code.contains(".vm()") || code.contains(".vm_mut()"))
+        .filter(|(_, code)| {
+            code.contains(".vm()")
+                || code.contains(".vm_mut()")
+                || code.contains(".team_script_vm_mut()")
+        })
         .map(|(rel, _)| rel)
         .partition(|rel| TEAM_SCRIPTS.iter().any(|own| rel.starts_with(own)));
     assert!(
@@ -3516,6 +3527,18 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_fix_original_bugs",
+            "VERA's own switch with no native member: the skirmish Game Options' Fix Original \
+             Gameplay Bugs box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_per_factory_queues",
+            "VERA's own switch with no native member: the Experimental page's per-factory \
+             queues box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_wasm_budget",
             "VERA's own switch with no native member: VERA.INI's [VERA] WasmBudget=, which the \
              app passes in for the Wasm module budget the next scenario reads",
@@ -3563,11 +3586,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/ai_base_building.rs",
             "set_mode",
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
-        ),
-        (
-            "sim/ai_team_creation.rs",
-            "set_trigger_ratio",
-            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/aircraft/carryall.rs",
@@ -3792,6 +3810,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/movement/facing_class.rs",
             "set_rate_word",
             "the module ROTMultiplier writes the scaled body rate and restores the native rate word when it expires",
+        ),
+        (
+            "sim/teams/house_creation.rs",
+            "set_trigger_ratio",
+            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/vehicle_theft.rs",

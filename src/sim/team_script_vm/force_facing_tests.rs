@@ -33,6 +33,7 @@ fn script42_and_class_turns_match_original_controls() {
     for row in corpus.as_array().unwrap() {
         let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
         let mut sim = Simulation::with_seed(0x6EDCA0);
+        crate::sim::team_script_vm::attach(&mut sim);
         let ids: Vec<_> = row["members"]
             .as_array()
             .unwrap()
@@ -75,7 +76,7 @@ fn script42_and_class_turns_match_original_controls() {
                         LocomotorKind::Ship => assert!(loco.install_ship_state_for_test(Some(
                             ShipLocomotionRuntime::default().with_destination_for_test(destination)
                         ))),
-                        LocomotorKind::Walk => loco.set_walk_destination(destination),
+                        LocomotorKind::Walk => loco.set_walk_destination_for_test(destination),
                         _ => panic!("moving fixture not mapped for {family:?}"),
                     }
                 }
@@ -85,15 +86,15 @@ fn script42_and_class_turns_match_original_controls() {
                     input["moving"].as_bool(),
                     "fixture {row}"
                 );
-                sim.substrate.entities.insert(entity);
+                sim.entities_mut_for_test().insert(entity);
                 id
             })
             .collect();
-        sim.interner = crate::sim::intern::test_interner();
-        let owner = sim.interner.intern("OWNER");
-        let script = sim.interner.intern("SCRIPT");
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let owner = sim.interner_mut_for_test().intern("OWNER");
+        let script = sim.interner_mut_for_test().intern("SCRIPT");
         let argument = row["argument"].as_i64().unwrap() as i32;
-        sim.team_script_vm
+        sim.team_script_vm_mut()
             .vm_mut()
             .register_script(TeamScriptDefinition {
                 id: script,
@@ -104,11 +105,11 @@ fn script42_and_class_turns_match_original_controls() {
                 }],
             });
         let team = sim
-            .team_script_vm
+            .team_script_vm_mut()
             .vm_mut()
             .create_team(owner, script, ids.clone(), 0);
         for (member, input) in sim
-            .team_script_vm
+            .team_script_vm_mut()
             .vm_mut()
             .teams
             .get_mut(&team)
@@ -119,12 +120,12 @@ fn script42_and_class_turns_match_original_controls() {
         {
             member.initiated = input["initiated"].as_bool().unwrap();
         }
-        sim.session
+        sim.session_mut_for_test()
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         let rng = [
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex(),
+            sim.scenario_rng().native_state_hex(),
+            sim.main_rng().native_state_hex(),
+            sim.mapgen_rng().native_state_hex(),
         ];
         sim.team_run_action(
             team,
@@ -138,7 +139,7 @@ fn script42_and_class_turns_match_original_controls() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            sim.team_script_vm
+            sim.team_script_vm()
                 .vm()
                 .team(team)
                 .unwrap()
@@ -148,14 +149,14 @@ fn script42_and_class_turns_match_original_controls() {
         );
         assert_eq!(
             [
-                sim.scenario_rng.native_state_hex(),
-                sim.main_rng.native_state_hex(),
-                sim.mapgen_rng.native_state_hex()
+                sim.scenario_rng().native_state_hex(),
+                sim.main_rng().native_state_hex(),
+                sim.mapgen_rng().native_state_hex()
             ],
             rng
         );
         for (id, output) in ids.iter().zip(row["output"].as_array().unwrap()) {
-            let entity = sim.substrate.entities.get(*id).unwrap();
+            let entity = sim.entities().get(*id).unwrap();
             assert_eq!(
                 serde_json::to_value(entity.body_facing).unwrap(),
                 output["body"],
@@ -170,7 +171,7 @@ fn script42_and_class_turns_match_original_controls() {
         for sample in row["samples"].as_array().unwrap() {
             let frame = sample["frame"].as_u64().unwrap() as u32;
             for (id, pair) in ids.iter().zip(sample["values"].as_array().unwrap()) {
-                let entity = sim.substrate.entities.get(*id).unwrap();
+                let entity = sim.entities().get(*id).unwrap();
                 assert_eq!(
                     u64::from(entity.body_facing_current(frame)),
                     pair[0].as_u64().unwrap(),
@@ -216,7 +217,7 @@ fn class_turn_dispatches_the_active_piggyback_instance() {
     assert!(loco.begin_piggyback(LocomotorKind::Teleport, frame));
     assert_eq!(loco.active_kind(), LocomotorKind::Teleport);
     actor.locomotor = Some(loco);
-    assert!(crate::sim::movement::locomotor_do_turn(
+    assert!(crate::sim::movement::locomotor_do_turn_for_test(
         &mut actor, desired, frame
     ));
     let sample = native["samples"]

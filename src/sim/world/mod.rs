@@ -68,6 +68,8 @@ mod quiet_units;
 mod quiet_units_tests;
 mod sinking;
 mod steady_ai;
+#[cfg(any(test, feature = "test-support"))]
+pub use steady_ai::serial_target_check_for_test;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod steady_ai_tests;
 mod terrain_deformation;
@@ -124,8 +126,6 @@ mod aircraft_move;
 pub(crate) use aircraft_move::tests::fixture as aircraft_search_fixture;
 mod building_working_sound;
 pub use building_working_sound::working_sound_building;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod civilian_evacuation_tests;
 pub(crate) mod damage_consequences;
 pub mod display_layers;
 mod display_registry;
@@ -176,6 +176,8 @@ mod fog_objects;
 mod projectile_collision;
 pub mod shroud_refresh;
 mod substrate;
+mod operations;
+mod team_entries;
 pub mod techno_ai;
 mod track_cell_recalc;
 mod trigger_camera;
@@ -194,7 +196,7 @@ pub(crate) use techno_ai::PrismSupport;
 pub(crate) use techno_ai::direct_greatest_threat;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use techno_ai::dispatch_foot_mission;
-pub(crate) use techno_ai::enter_idle_mode;
+pub use techno_ai::enter_idle_mode;
 pub(crate) use techno_ai::foot_enter_idle_mode_selection;
 pub(crate) use techno_ai::passive_target_acquire;
 pub(crate) use techno_ai::queue_and_commence;
@@ -278,7 +280,9 @@ pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell
 #[cfg(all(test, tests_sim_world_c_o))]
 mod overlay_explodes_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
-mod team_script_vm_tests;
+mod team_entries_tests;
+#[cfg(any(test, feature = "test-support"))]
+mod test_hooks;
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use crash::CrashLatch;
@@ -635,9 +639,9 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    CallFollowUp, CallFollowUps, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps,
-    SelfDestructTail, Teardown,
+    CallFollowUp, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, Teardown,
 };
+pub use follow_ups::CallFollowUps;
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_power_outage;
@@ -647,7 +651,7 @@ pub(crate) use house_base::append_house_base_building_for_test;
 pub use house_base::cost_of;
 pub(crate) use house_base::determine_house_edge;
 pub(crate) use house_base::house_absorbers;
-pub(crate) use house_base::house_base_coordinate;
+pub use house_base::house_base_coordinate;
 pub(crate) use house_base::house_bunkers;
 pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
@@ -655,12 +659,12 @@ pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
 #[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
-pub(crate) use house_defeat::civilian_side_house;
+pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
-pub(crate) use house_defeat::last_civilian_side_house;
+pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::only_ai_play;
 pub(crate) use house_defeat::request_player_outcome;
@@ -669,7 +673,7 @@ pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use ice::explosion_ice;
 pub(crate) use ice::unit_arrival_ice_start;
 pub(crate) use infantry_death::leave_dead_body;
-pub(crate) use lifecycle::ObjectPlacementScope;
+pub use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
@@ -693,7 +697,7 @@ pub(crate) use object_entry::foot_can_enter_with_facts;
 pub use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::infantry_mission_tests_targets;
-pub(crate) use object_entry::mover_can_enter;
+pub use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
@@ -753,8 +757,6 @@ pub(in crate::sim) use sim_construction::entities_mut_and_interner;
 pub use sim_construction::intern_rule_type_ids;
 pub(crate) use sim_construction::particle_rng;
 pub(crate) use sim_construction::particle_stream;
-#[cfg(test)]
-pub(crate) use sim_construction::take_looks;
 pub use sim_events::AllianceEva;
 pub use sim_events::AresTechCaptureLines;
 pub use sim_events::AresUnitLostLine;
@@ -770,9 +772,12 @@ pub(crate) use sim_house_ownership::begin_house_removed_from_game;
 pub(crate) use sim_house_ownership::finish_house_removed_from_game;
 pub(crate) use sim_house_ownership::grant_house_self_heal;
 pub(crate) use sim_house_ownership::house_added_to_game;
+pub use crate::sim::ares_firestorm::FirestormHouses;
+pub use crate::sim::house_threat::house_threat_at_cell;
+pub use crate::sim::mcv_deploy::deploys_into;
 pub use sim_house_ownership::house_by_country_index;
-pub(crate) use sim_house_ownership::house_by_trigger_selector;
-pub(crate) use sim_house_ownership::owner_is_human;
+pub use sim_house_ownership::house_by_trigger_selector;
+pub use sim_house_ownership::owner_is_human;
 pub(crate) use sim_map_services::cell_grid;
 pub(crate) use sim_map_services::commit_smudge_request_inline;
 pub use sim_map_services::map_cell_in_bounds;
@@ -850,8 +855,6 @@ pub(crate) use sim_state_access::substrate_mut_for_test;
 pub(crate) use sinking::begin_living_ship_sinking;
 pub(crate) use sinking::begin_ship_sinking;
 pub(crate) use spotlight::SpotlightStore;
-#[cfg(test)]
-pub(crate) use spotlight::building_spotlight;
 pub(crate) use spotlight::construct_spotlight;
 pub(crate) use spotlight::set_spotlight_behavior;
 pub(crate) use spotlight::spotlight_object_coord;
@@ -1272,6 +1275,9 @@ pub struct Simulation {
     /// serialized or hashed.
     #[serde(skip)]
     commander_driver: crate::sim::commander_bridge::CommanderDriverSlot,
+    /// Attached team scripts, never serialized or hashed.
+    #[serde(skip)]
+    team_driver: Option<&'static crate::sim::drivers::TeamDriver>,
     /// Attached Wasm extension module driver (`vera20k-sim-ext`), never
     /// serialized or hashed.
     #[serde(skip)]
@@ -1916,9 +1922,6 @@ mod slave_manager_oracle_tests;
 #[path = "slave_manager_cycle_tests.rs"]
 mod slave_manager_cycle_tests;
 
-#[cfg(all(test, tests_sim_world_p_s))]
-mod slave_manager_reentrancy_tests;
-
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "building_sale_oracle_tests.rs"]
 mod building_sale_oracle_tests;
@@ -1946,10 +1949,6 @@ mod cmin_dock_oracle_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "cmin_dock_cycle_tests.rs"]
 mod cmin_dock_cycle_tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "passenger_escape_oracle_tests.rs"]
-mod passenger_escape_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "vehicle_passenger_escape_oracle_tests.rs"]
@@ -2185,7 +2184,8 @@ impl SyncedWorld {
 
 impl Simulation {
     /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`):
-    /// VERA AI's commander think and the simulation module host.
+    /// VERA AI's commander think, the simulation module host and the team
+    /// scripts.
     pub fn attach_drivers(&mut self, drivers: crate::sim::drivers::SimDrivers) {
         if let Some(tick) = drivers.commander {
             self.commander_driver.attach(tick);
@@ -2193,6 +2193,30 @@ impl Simulation {
         if let Some(vtable) = drivers.ext {
             self.attach_ext_driver(vtable);
         }
+        if let Some(teams) = drivers.teams {
+            self.team_driver = Some(teams);
+            // A save whose teams do not restore keeps the stand-in here: the
+            // load's restore asks again and refuses the save, and until the
+            // scripts hold the teams no team code runs.
+            if let Err(error) = self.wake_teams() {
+                log::error!("the team scripts refuse this world's saved teams: {error}");
+            }
+        }
+    }
+
+    /// Hand the stand-in roster's definitions and saved teams to the attached
+    /// team scripts, whose roster replaces it. Nothing without the scripts,
+    /// or once their roster is in place.
+    pub(crate) fn wake_teams(&mut self) -> Result<(), crate::util::save_codec::Error> {
+        let Some(driver) = self.team_driver else {
+            return Ok(());
+        };
+        let Some(dormant) = crate::sim::teams::DormantTeams::of(&*self.team_script_vm) else {
+            return Ok(());
+        };
+        let (definitions, saved) = dormant.clone().into_parts();
+        self.team_script_vm = (driver.roster)(definitions, saved.as_ref())?;
+        Ok(())
     }
 
     /// Run VERA AI commanders due this frame through the attached driver.
@@ -2218,7 +2242,8 @@ impl Simulation {
     /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
     /// so this is a bug: a debug build stops, a release build logs it once
     /// per world. Only this crate's own tests, which cannot link the
-    /// commander crate above it, run commanders idle.
+    /// commander crate above it, and a test above it that says so
+    /// ([`Self::run_commanders_idle_for_test`]) run commanders idle.
     #[cold]
     fn commanders_without_driver(&mut self) {
         let commanded = self.houses.order().iter().any(|owner| {
@@ -2232,7 +2257,11 @@ impl Simulation {
         const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
                                driver is attached (vera20k_core::attach_sim_drivers): it never \
                                thinks";
-        if cfg!(all(debug_assertions, not(test))) {
+        #[cfg(any(test, feature = "test-support"))]
+        let stop = !self.commander_driver.idle_on_purpose();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let stop = true;
+        if cfg!(all(debug_assertions, not(test))) && stop {
             panic!("{MISSING}");
         }
         log::error!("{MISSING}");

@@ -94,6 +94,10 @@ released_saves! {
     phobos_ore_spawners_0e5acfe8e: "phobos-ore-spawners-0e5acfe8e", 0xCD11_912E, Skirmish;
     phobos_pip_scale_b6e9c163d: "phobos-pip-scale-b6e9c163d", 0xB79B_9874, Skirmish;
     main_2eb13ccd5f: "main-2eb13ccd5f", 0xF14A_5A5B, Skirmish;
+    phobos_jumpjet_climb: "phobos-jumpjet-climb", 0xF7DB_4561, Skirmish;
+    per_factory_5b310138a: "per-factory-5b310138a", 0xD0D3_C2A0, Skirmish;
+    phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
+    phobos_ore_gathering_b60ed8ef4: "phobos-ore-gathering-b60ed8ef4", 0x9991_E97E, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

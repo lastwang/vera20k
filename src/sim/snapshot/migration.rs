@@ -255,6 +255,11 @@ const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns
 // as the value an older world needs.
 const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
 const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
+/// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
+/// of `-1` keeps the stock `0x2D00` spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
+const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
+const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -266,6 +271,26 @@ const PHOBOS_SPAWNER_CTOR: &[u8] = &[
     1, 0, 0, 0, 0, 0, 0, 0, 1, // cells_per_anim: low 1, high 0, values 1
     0, // particle: None
 ];
+// VERA's experimental per-factory production queues keep the orders waiting
+// for a factory (`ProductionState::demand`); `FactoryHolder` gains
+// `PlayerBuilding` and `Command` the three per-factory orders, appended so
+// the older tags keep their places. Every earlier world played without the
+// switch, so it converts with no waiting order.
+const PER_FACTORY_QUEUES: u32 = 0xD0D3_C2A0;
+const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
+// Phobos' custom falling damage keeps `TechnoExt::OnParachuted` beside the
+// fall state (`ObjectFallState::on_parachuted`): an in-air type change raises
+// it and the landing reads and clears it. No earlier world could raise it, so
+// every older object converts with it clear.
+const PHOBOS_FALLING_DAMAGE: u32 = 0xF101_8E42;
+const ON_PARACHUTED: (&str, &[&str]) = ("ObjectFallState", &["on_parachuted"]);
+// Phobos' custom harvester gather animations keep a VehicleType's three
+// `OreGathering.*` lists in the processed rules (`ProcessedType::ore_gathering`)
+// in every build. No earlier writer compiled the field in, so every older
+// world's processed rules convert with the lists empty, which is the stock
+// gather animation it played. Empty lists are zero bytes and need no fill.
+const PHOBOS_ORE_GATHERING: u32 = 0x9991_E97E;
+const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_gathering"]);
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -314,7 +339,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_INSIGNIA
+        && snapshot_layout() == PHOBOS_ORE_GATHERING
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2312,17 +2337,64 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE => &[],
+        PHOBOS_SHIELDS
+        | PHOBOS_ORE_SPAWNERS
+        | PHOBOS_PIP_SCALE
+        | PHOBOS_INSIGNIA
+        | PHOBOS_JUMPJET_CLIMB
+        | PER_FACTORY_QUEUES
+        | PHOBOS_FALLING_DAMAGE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
-    // only the custom-insignia extension is newer.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PIP_SCALE {
-        &[PROCESSED_TYPE_INSIGNIA]
+    // only the custom-insignia extension is newer. No earlier writer stores
+    // the per-factory waiting orders, none before the falling-damage writer
+    // stores `OnParachuted`, and none before the harvester-gathering writer
+    // stores the `OreGathering.*` lists.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_FALLING_DAMAGE {
+        &[PROCESSED_TYPE_ORE_GATHERING]
+    } else if source == PER_FACTORY_QUEUES {
+        &[ON_PARACHUTED, PROCESSED_TYPE_ORE_GATHERING]
+    } else if source == PHOBOS_JUMPJET_CLIMB {
+        &[
+            PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+        ]
+    } else if source == PHOBOS_INSIGNIA {
+        &[
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+        ]
+    } else if source == PHOBOS_PIP_SCALE {
+        &[
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+        ]
     } else if source == PHOBOS_ORE_SPAWNERS {
-        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+        &[
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+        ]
     } else {
-        &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+        &[
+            TERRAIN_READ_SPAWNER,
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+        ]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2338,6 +2410,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PHOBOS_SPAWNER_CTOR,
             ),
             ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
+            ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2354,7 +2427,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS => &[],
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA
+            | PHOBOS_JUMPJET_CLIMB
+            | PER_FACTORY_QUEUES
+            | PHOBOS_FALLING_DAMAGE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2392,7 +2470,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS => &[],
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA
+            | PHOBOS_JUMPJET_CLIMB
+            | PER_FACTORY_QUEUES
+            | PHOBOS_FALLING_DAMAGE => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2423,7 +2506,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_INSIGNIA {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_ORE_GATHERING {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2581,7 +2664,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_INSIGNIA
+            || snapshot_layout() != PHOBOS_ORE_GATHERING
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2686,7 +2769,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_INSIGNIA);
+        assert_eq!(snapshot_layout(), PHOBOS_ORE_GATHERING);
     }
 
     #[test]
@@ -2743,7 +2826,15 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+            &[
+                TERRAIN_READ_SPAWNER,
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
+                PROCESSED_TYPE_ORE_GATHERING,
+            ]
         );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
@@ -2765,14 +2856,21 @@ mod tests {
     }
 
     #[test]
-    fn the_ore_spawner_writer_lacks_the_later_house_and_insignia() {
+    fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+            &[
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
+                PROCESSED_TYPE_ORE_GATHERING,
+            ]
         );
 
         let state = crate::sim::economy::Economy::default();
@@ -2787,10 +2885,85 @@ mod tests {
     }
 
     #[test]
-    fn the_pip_scale_writer_lacks_the_custom_insignia() {
+    fn the_pip_scale_writer_lacks_the_later_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[PROCESSED_TYPE_INSIGNIA]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
+                PROCESSED_TYPE_ORE_GATHERING,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
+        let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                CRASH_ROT,
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
+                PROCESSED_TYPE_ORE_GATHERING,
+            ]
+        );
+    }
+
+    /// The jumpjet-climb writer lacks only the per-factory waiting orders,
+    /// and a production state it wrote reads back with none.
+    #[test]
+    fn the_jumpjet_climb_writer_lacks_only_the_per_factory_waiting_orders() {
+        let previous = previous_layout(PHOBOS_JUMPJET_CLIMB).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
+                PROCESSED_TYPE_ORE_GATHERING,
+            ]
+        );
+
+        let state = crate::sim::production::ProductionState::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        assert!(old.len() < save_codec::serialize(&state).unwrap().len());
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::production::ProductionState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1, "only the waiting orders are absent");
+        assert!(decoded.demands().is_empty());
+    }
+
+    /// The falling-damage writer lacks only the harvester gathering lists,
+    /// and the zero bytes an absent field reads are their empty default.
+    #[test]
+    fn the_falling_damage_writer_lacks_only_the_ore_gathering_lists() {
+        let previous = previous_layout(PHOBOS_FALLING_DAMAGE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PROCESSED_TYPE_ORE_GATHERING]
+        );
+
+        let empty = crate::rules::object_type::PhobosOreGathering::default();
+        let encoded = save_codec::serialize(&empty).unwrap();
+        assert!(encoded.iter().all(|&byte| byte == 0));
+        let decoded: crate::rules::object_type::PhobosOreGathering =
+            save_codec::deserialize(&encoded).unwrap();
+        assert_eq!(decoded, empty);
     }
 
     #[test]
@@ -3352,7 +3525,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_INSIGNIA);
+            assert_eq!(migrated.layout, PHOBOS_ORE_GATHERING);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3444,7 +3617,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_INSIGNIA
+            || snapshot_layout() != PHOBOS_ORE_GATHERING
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

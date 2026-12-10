@@ -466,18 +466,14 @@ fn aircraft_body_offset_y(
     };
     let height = entity.place.flight_height;
     let base = entity.place.landing_base;
-    let _ = rules;
     // MainTick renders before Logic55DC9E, then increments at55DE7E/81.
     // The next Draw_Point4CF8D8 reads that committed global frame directly.
-    // Original4CF8B1 tests TechnoType+0xC95; a Phobos build resolves
-    // FlyNoWobbles against [AudioVisual] instead.
-    #[cfg(feature = "phobos")]
+    // Original4CF8B1 tests TechnoType+0xC95; VERA resolves FlyNoWobbles there
+    // when Phobos plays, otherwise that method returns the retail value.
     let no_wobbles = rules.map_or_else(
         || object.is_dropship(),
         |rules| rules.fly_no_wobbles_for(object),
     );
-    #[cfg(not(feature = "phobos"))]
-    let no_wobbles = object.is_dropship();
     let delta = crate::render::locomotor_visual::fly_draw_point_y(
         frame, no_wobbles, taking_off, landing, height, base,
     ) as f32;
@@ -699,7 +695,10 @@ pub(crate) fn build_unit_instances(
     objects: &mut PlannedObjects,
     display_order: &NativeDisplayOrder,
 ) {
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
     let Some(mut visit) = unit_visitor(
@@ -714,7 +713,7 @@ pub(crate) fn build_unit_instances(
     ) else {
         return;
     };
-    for (entity, band) in super::helpers::drawn_display_entities(frame) {
+    for (entity, band) in super::helpers::drawn_display_entities(&frame) {
         visit(objects, entity, band, None);
     }
 }
@@ -743,7 +742,9 @@ pub(crate) fn unit_visitor<'a>(
     let runtime = match_state.sim_runtime.presentation()?;
     let sim = &runtime.simulation;
     let atlas = match_state.match_presentation.unit_atlas.as_ref()?;
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     // Where the frame placed its buildings on high terrain: every sort row
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
@@ -1271,6 +1272,7 @@ pub(crate) fn unit_visitor<'a>(
                         renderer,
                         frontend,
                         match_state,
+                        &frame,
                         rules,
                         process_assets,
                         settings,
@@ -1306,6 +1308,7 @@ pub(crate) fn unit_visitor<'a>(
                         pictures,
                         no_shadow,
                         &geometry,
+                        &frame,
                         atlas,
                         drawer,
                         model.turret_offset,
@@ -1384,6 +1387,7 @@ pub(crate) fn unit_visitor<'a>(
                         );
                         let voxel_adjust = super::foot_depth::unit_z_adjust(
                             &match_state.sim_runtime,
+                            Some(&frame),
                             entity,
                             true,
                             Some(geometry.depth_xyz),
@@ -1438,6 +1442,7 @@ pub(crate) fn unit_visitor<'a>(
                         let (composite_rect, split) =
                             bounds.depth_rect(super::foot_depth::unit_bridge_split(
                                 &match_state.sim_runtime,
+                                Some(&frame),
                                 entity,
                                 true,
                                 geometry.depth_xyz,
@@ -1636,8 +1641,8 @@ pub(crate) fn unit_visitor<'a>(
                     }
                     // Opt-in app measurement of an actually admitted draw-plan object.
                     match_state.match_diagnostics.record_actor_draw(
-                        sim,
-                        entity,
+                        entity.stable_id(),
+                        || entity.actor_motion_observation(sim),
                         sim.session().binary_frame(),
                         drawn.body_point,
                         drawn.committed_body_point,
@@ -2186,6 +2191,7 @@ fn emit_pose_sprite(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -2268,6 +2274,7 @@ fn emit_pose_sprite(
     );
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        Some(frame),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -2983,6 +2990,10 @@ fn emit_lifted_unit_shadow(
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3036,6 +3047,10 @@ fn model_shadow_draw(
             depth: ShadowDepth::Ground,
             z_adjust: super::foot_depth::unit_z_adjust(
                 &match_state.sim_runtime,
+                match_state
+                    .match_presentation
+                    .frame(&match_state.sim_runtime)
+                    .as_deref(),
                 entity,
                 false,
                 Some([geometry.xyz[0], geometry.xyz[1], pose.world_z]),
@@ -3047,6 +3062,10 @@ fn model_shadow_draw(
     }
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3158,6 +3177,10 @@ fn emit_aircraft_shadow_sprite(
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         false,
         Some([xyz[0], xyz[1], pose.world_z]),
@@ -3349,6 +3372,7 @@ fn emit_turret_unit_sprites(
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     art_offset: [i32; 3],
@@ -3387,6 +3411,7 @@ fn emit_turret_unit_sprites(
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        Some(frame),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3582,6 +3607,7 @@ fn emit_turret_unit_sprites(
     );
     let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
         &match_state.sim_runtime,
+        Some(frame),
         entity,
         true,
         geometry.depth_xyz,
@@ -3708,7 +3734,6 @@ fn harvest_overlay<'a>(
     let frame = sim.session().binary_frame();
     let facing = entity.body_facing_current(frame);
     let counter = entity.body_frame_counter.get();
-    #[cfg(feature = "phobos")]
     match gather_animation(rules, object, sim, entity) {
         Ok(Some((anim, frames_per_dir))) => {
             let (type_id, palette_context) = anim
@@ -3723,8 +3748,10 @@ fn harvest_overlay<'a>(
         }
         Ok(None) => {}
         Err(error) => {
-            log::warn!("Cannot draw ore gathering: {error}");
-            return None;
+            // A cell whose resource art cannot resolve is outside the custom
+            // selection: the native hook's `GetContainedTiberiumIndex` would
+            // answer -1 and still draw OREGATH.SHP, so keep the stock overlay.
+            log::warn!("Cannot read the ore gathering cell: {error}");
         }
     }
     Some(HarvestOverlay {
@@ -3740,13 +3767,15 @@ fn harvest_overlay<'a>(
 /// empty `Tiberiums=` list means slot 0 for every resource; an empty `Anims=`
 /// list keeps OREGATH.SHP and only takes the custom frame count. `None` means
 /// the cell holds no resource, which leaves the stock draw.
-#[cfg(feature = "phobos")]
 fn gather_animation<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
     object: &'a crate::rules::object_type::ObjectType,
     sim: &crate::sim::world::Simulation,
     entity: &crate::app::presentation::frame::ObjectRecord,
 ) -> Result<Option<(Option<&'a str>, i32)>, crate::rules::overlay_types::TiberiumImageError> {
+    if !rules.phobos() {
+        return Ok(None);
+    }
     let gathering = object.ore_gathering();
     let Some(grid) = sim.overlay_grid() else {
         return Ok(None);
@@ -3760,27 +3789,33 @@ fn gather_animation<'a>(
     else {
         return Ok(None);
     };
-    Ok((|| {
-        let slot = if gathering.tiberiums.is_empty() {
-            0
-        } else {
-            gathering
-                .tiberiums
-                .iter()
-                .position(|index| *index == i32::from(resource.tiberium_type.0))?
-        };
-        let anim = gathering.anims.get(slot).map(String::as_str);
-        // A slot past the shorter list, or a non-positive frame count, would read
-        // out of the vector or divide-fault the native `%`; both keep the stock
-        // 15-frame row here.
-        let frames = gathering
-            .frames_per_dir
-            .get(slot)
-            .filter(|frames| **frames > 0)
-            .copied()
-            .unwrap_or(STOCK_GATHER_FRAMES_PER_DIR);
-        Some((anim, frames))
-    })())
+    Ok(gather_slot(gathering, i32::from(resource.tiberium_type.0)))
+}
+
+/// Select the Phobos gather-overlay slot for a resource index. An empty
+/// `Tiberiums=` list means slot 0 for every resource; a missing slot keeps the
+/// stock image, and a missing or non-positive `FramesPerDir=` entry keeps the
+/// stock 15-frame row.
+fn gather_slot<'a>(
+    gathering: &'a crate::rules::object_type::PhobosOreGathering,
+    tiberium_index: i32,
+) -> Option<(Option<&'a str>, i32)> {
+    let slot = if gathering.tiberiums.is_empty() {
+        0
+    } else {
+        gathering
+            .tiberiums
+            .iter()
+            .position(|index| *index == tiberium_index)?
+    };
+    let anim = gathering.anims.get(slot).map(String::as_str);
+    let frames = gathering
+        .frames_per_dir
+        .get(slot)
+        .filter(|frames| **frames > 0)
+        .copied()
+        .unwrap_or(STOCK_GATHER_FRAMES_PER_DIR);
+    Some((anim, frames))
 }
 
 /// The gather overlay's frame (`0x0073D1E2..0x0073D273`): `(Foot+0x538 + Frame)
@@ -3865,6 +3900,10 @@ fn emit_harvest_overlay(
             draw_state,
             ..harvest_overlay_depth(super::foot_depth::unit_z_adjust(
                 &match_state.sim_runtime,
+                match_state
+                    .match_presentation
+                    .frame(&match_state.sim_runtime)
+                    .as_deref(),
                 entity,
                 false,
                 Some(depth_xyz),
@@ -3944,6 +3983,56 @@ mod tests {
         assert_eq!(oregath_frame(7, 20, 0x2000, 15), Some(102));
         // A negative sum leaves a negative remainder, which row 0 cannot hold.
         assert_eq!(oregath_frame(u32::MAX - 20, 0, 0xE000, 15), None);
+    }
+
+    /// Phobos' `OreGathering.Tiberiums=`, `Anims=` and `FramesPerDir=` are
+    /// parallel lists; an empty tiberium list selects slot 0, a missing slot
+    /// keeps the stock image, and a missing or non-positive frame count keeps
+    /// the literal 15.
+    #[test]
+    fn gather_slot_follows_the_phobos_parallel_lists() {
+        use crate::rules::object_type::PhobosOreGathering;
+
+        let two = PhobosOreGathering {
+            anims: vec!["A".into(), "B".into()],
+            tiberiums: vec![0, 2],
+            frames_per_dir: vec![10, 20],
+        };
+        assert_eq!(gather_slot(&two, 0), Some((Some("A"), 10)));
+        assert_eq!(gather_slot(&two, 2), Some((Some("B"), 20)));
+        assert_eq!(gather_slot(&two, 1), None);
+
+        let every_resource = PhobosOreGathering {
+            anims: vec!["A".into()],
+            tiberiums: Vec::new(),
+            frames_per_dir: Vec::new(),
+        };
+        assert_eq!(
+            gather_slot(&every_resource, 7),
+            Some((Some("A"), STOCK_GATHER_FRAMES_PER_DIR))
+        );
+
+        let missing_anim = PhobosOreGathering {
+            anims: Vec::new(),
+            tiberiums: vec![0],
+            frames_per_dir: vec![8],
+        };
+        assert_eq!(
+            gather_slot(&missing_anim, 0),
+            Some((None, 8)),
+            "an absent Anims= entry keeps OREGATH.SHP but takes the slot's frames"
+        );
+
+        let non_positive = PhobosOreGathering {
+            anims: vec!["A".into()],
+            tiberiums: vec![0],
+            frames_per_dir: vec![0],
+        };
+        assert_eq!(
+            gather_slot(&non_positive, 0),
+            Some((Some("A"), STOCK_GATHER_FRAMES_PER_DIR)),
+            "a zero frame count falls back instead of dividing by zero"
+        );
     }
 
     /// Phobos' `UnitClass_DrawIt_OreGath @ 0x73D223` keeps the same row and

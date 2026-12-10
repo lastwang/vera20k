@@ -340,7 +340,7 @@ impl Simulation {
 
     /// The house rung's per-house steps in HouseClass::Array order: each
     /// house's team creation (`0x004F8A00..0x004F8B08`,
-    /// `sim::ai_team_creation`), its defeat gate (see the module doc), its
+    /// `vera20k-sim-teams`), its defeat gate (see the module doc), its
     /// Tags' event-8 raise (`sim::trigger_runtime`), then its strategy tick (`0x004F8FBE..0x004F9032`, `sim::house_strategy`),
     /// VERA AI's no-ore rescan (`sim::miner::no_ore_rescan`, no native) and
     /// production choices (`0x004F9038..0x004F9265`, `sim::ai_base_building`)
@@ -447,7 +447,7 @@ impl Simulation {
             if let Some(power) = self.power_states.get_mut(&owner) {
                 power.clamp_negative_totals();
             }
-            crate::sim::ai_team_creation::update_team_creation(self, rules, owner, frame_effects);
+            self.run_team_creation(owner, rules, frame_effects);
             // Ares 3.0 100247A0 (hook 0x004F8B08), ahead of the player block.
             if rules.ares() {
                 self.ares_degrade_buildings(owner, rules, registry, frame_effects);
@@ -1765,7 +1765,7 @@ pub(crate) fn house_type_is_civilian(
 /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
 /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
 /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-pub(crate) fn civilian_side_house(
+pub fn civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -1780,7 +1780,7 @@ pub(crate) fn civilian_side_house(
 /// The last house in HouseClass::Array order whose type is of the
 /// `Civilian` side: original RA2's AI trigger condition 7 walks the whole
 /// array and keeps the last match (game.exe `0x0041CF13..0x0041CF3A`).
-pub(crate) fn last_civilian_side_house(
+pub fn last_civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,

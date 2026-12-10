@@ -94,6 +94,12 @@ impl TechnoAmmo {
         self.current
     }
 
+    /// [`Self::add`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn add_for_test(&mut self, delta: i32) -> i32 {
+        self.add(delta)
+    }
+
     /// TechnoClass::DecreaseAmmo70D670, virtual+390: only positive counts
     /// debit. Aircraft overrides the slot with RET41B900 at the caller.
     /// Ares100441F0 calls the same DecreaseAmmo slot once per positive
@@ -200,6 +206,13 @@ impl TechnoAmmo {
     /// fire request alone is not admission.
     pub(crate) fn begin_release(&mut self) {
         self.pending_release = true;
+    }
+
+    /// VERA (Fix Original Gameplay Bugs): Mission_Attack state 5's shot
+    /// charges its round as [`Self::begin_release`] does. Returns whether one
+    /// was already pending.
+    pub(crate) fn mark_release(&mut self) -> bool {
+        std::mem::replace(&mut self.pending_release, true)
     }
 
     #[cfg(any(test, feature = "test-support"))]

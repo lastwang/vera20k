@@ -4,6 +4,8 @@
 //! under this repository's GPLv3. See docs/en/script-action-10.md for the source
 //! mapping and deliberate differences from the C# implementation.
 
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::TeamTarget;
 use super::team_ai::{member_is_live, member_is_live_joined};
 use crate::map::entities::EntityCategory;
@@ -100,14 +102,25 @@ pub(super) fn team_follow_friendly_center(
     (Some(zone), Some(head))
 }
 
-impl Simulation {
+/// The follow-friendlies action over the world.
+pub(crate) trait SimTeamFollowFriendlies {
+    fn team_action_follow_friendlies(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamFollowFriendlies for Simulation {
     /// Team6EDB50..6EDC6B (dispatch6E9832): refresh the centre, store it in
     /// focus directly, Coordinate_Move, then mirror the followed Techno's
     /// target for live joined, stationary, armed Guard members. A tube exit
     /// is a Cell, so it cannot supply a target. The argument is unused.
     /// Evidence: the author's saved instruction-level action-10 dump from
     /// gamemd.exe; addresses and evidence boundary in docs/en/script-action-10.md.
-    pub(super) fn team_action_follow_friendlies(
+    fn team_action_follow_friendlies(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -115,7 +128,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         self.team_calc_center(team_id, rules);
-        let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) else {
             return;
         };
         // Not Assign_Mission_Target: preserve mission_target and do not
@@ -123,7 +136,7 @@ impl Simulation {
         team.focus = team.zone;
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
         let Some(TeamTarget::Object(friendly)) = self
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .teams
             .get(&team_id)
@@ -132,7 +145,7 @@ impl Simulation {
             return;
         };
         let mut member = self
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .teams
             .get(&team_id)
@@ -140,54 +153,46 @@ impl Simulation {
         // Where the walk meets each member, while the list stays as it is.
         let mut position = 0;
         while let Some(id) = member {
-            let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
+            let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
                 return;
             };
             member = team.next_member_after(id);
             let initiated = team.member_initiated(position, id);
             position += 1;
-            let Some(entity) = self.substrate.entities.get(id) else {
+            let Some(entity) = self.entities().get(id) else {
                 continue;
             };
             if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
                 continue;
             }
-            let Some(followed) = self.substrate.entities.get(friendly) else {
+            let Some(followed) = self.entities().get(friendly) else {
                 return;
             };
             let target = followed.attack_target.target();
             // Script10/6EDBDD compares TarCom allocation identity.
             if let Some(held) = entity.attack_target.target()
                 && !target.is_some_and(|target| {
-                    NavTargetRef::from(held)
-                        .same_pointer(target.into(), self.map.resolved_terrain.as_ref())
+                    NavTargetRef::from(held).same_pointer(target.into(), self.resolved_terrain())
                 })
             {
                 self.team_member_clear_target(id, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
             }
             let Some(target) = self
-                .substrate
-                .entities
+                .entities()
                 .get(friendly)
                 .and_then(|e| e.attack_target.target())
             else {
                 continue;
             };
-            let Some(entity) = self.substrate.entities.get(id) else {
+            let Some(entity) = self.entities().get(id) else {
                 continue;
             };
             if is_moving(entity) == Some(false)
                 && self
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| {
-                        is_armed(
-                            entity,
-                            object,
-                            &self.substrate.entities,
-                            rules,
-                            &self.interner,
-                        )
+                        is_armed(entity, object, self.entities(), rules, self.interner())
                     })
                 && entity.mission.effective() == MissionId::from_known(MissionType::Guard)
             {
