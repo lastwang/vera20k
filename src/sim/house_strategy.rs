@@ -210,7 +210,7 @@ fn building_strategy(
             &sim.houses,
             &sim.ext_modules,
             owner,
-            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         )
     {
         crate::sim::ai_build_need::manage_build_queue(sim, rules, owner, registry, frame_effects);
@@ -240,7 +240,7 @@ fn sell_off_and_hunt(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) {
         fire_sale(sim, rules, owner, registry, frame_effects);
     }
@@ -248,7 +248,7 @@ fn sell_off_and_hunt(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     ) {
         all_to_hunt(sim, rules, owner, registry, frame_effects);
     }
@@ -308,7 +308,7 @@ fn phobos_last_legs_actions(
                 &sim.houses,
                 &sim.ext_modules,
                 owner,
-                vera20k_wasm_ext::DOMAIN_PRODUCTION,
+                vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
             )
         {
             log::debug!("{} sells off on its last legs", sim.interner.resolve(owner));
@@ -320,7 +320,7 @@ fn phobos_last_legs_actions(
             &sim.houses,
             &sim.ext_modules,
             owner,
-            vera20k_wasm_ext::DOMAIN_FORCES,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
         )
     {
         all_to_hunt(sim, rules, owner, registry, frame_effects);
@@ -412,6 +412,16 @@ fn pick_enemy(
             ares,
             nearest_enemy,
         );
+        // The seed is the only place a house's first enemy appears, and a
+        // spectator match has no human to be angry at: without this line a
+        // dashboard showing two idle armies gives no clue whom they picked.
+        if let Some(enemy) = houses.get(&owner).and_then(|house| house.enemy_house()) {
+            log::info!(
+                "Enemy seed: {} takes {} as its enemy",
+                interner.resolve(owner),
+                interner.resolve(enemy)
+            );
+        }
     }
 }
 

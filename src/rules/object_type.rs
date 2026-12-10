@@ -754,27 +754,20 @@ pub struct ObjectType {
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.
-    #[cfg(feature = "phobos")]
     placement_preview: bool,
     /// `PlacementPreview.Shape=` (a `TheaterSpecificSHP` name). `None` uses
     /// the buildup's last frame or the body's first frame.
-    #[cfg(feature = "phobos")]
     placement_preview_shape: Option<String>,
     /// `PlacementPreview.ShapeFrame=`, `None` keeps the image's default frame.
-    #[cfg(feature = "phobos")]
     placement_preview_shape_frame: Option<i32>,
     /// `PlacementPreview.Offset=` in leptons, default `0,-15,1`.
-    #[cfg(feature = "phobos")]
     placement_preview_offset: [i32; 3],
     /// `PlacementPreview.Remap=`, default true.
-    #[cfg(feature = "phobos")]
     placement_preview_remap: bool,
     /// `PlacementPreview.Palette=`, used when `Remap=no`; unset uses the
     /// theater unit palette.
-    #[cfg(feature = "phobos")]
     placement_preview_palette: Option<String>,
     /// `PlacementPreview.Translucency=`, unset inherits the rules global.
-    #[cfg(feature = "phobos")]
     placement_preview_translucency: Option<crate::rules::phobos_placement_preview::Translucency>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
@@ -982,7 +975,6 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt` insignia block (`Insignia*`, `InsigniaType*`,
     /// `Insignia.ShowEnemy`), accumulated over every reached Rules pass by
     /// the ordered TechnoType reader.
-    #[cfg(feature = "phobos")]
     pub phobos_insignia: crate::rules::insignia_type::PhobosInsignia,
     /// Ares `TechnoTypeExt` insignia keys (`Insignia*`, `InsigniaFrame*`,
     /// `Insignia.ShowEnemy`), accumulated like the Phobos block above.
@@ -991,7 +983,6 @@ pub struct ObjectType {
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
     /// not ported.
-    #[cfg(feature = "phobos")]
     pub phobos_passengers_by_size: bool,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).
@@ -2259,6 +2250,37 @@ pub struct ObjectType {
     /// ReadInt714179..714198 uses the retained field as its default.
     pip_wrap: i32,
 
+    /// Phobos `TechnoTypeExt::AmmoPipFrame=` — PIPS2 frame for a filled
+    /// ammo slot (default 13).
+    ammo_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::EmptyAmmoPipFrame=` — PIPS2 frame for an
+    /// empty ammo slot; negative draws no empty slots (default -1).
+    empty_ammo_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::AmmoPipWrapStartFrame=` — the first wrapped
+    /// ammo frame (default 14).
+    ammo_pip_wrap_start_frame: i32,
+    /// Phobos `TechnoTypeExt::AmmoPipSize=` — a per-slot `(X, Y)` step
+    /// override for ammo pips; `None` uses `[AudioVisual] Pips.Ammo.*Size`.
+    ammo_pip_size: Option<[i32; 2]>,
+    /// Phobos `TechnoTypeExt::AmmoPipOffset=` — the ammo row's `(X, Y)`
+    /// shift from its native anchor (default `0,0`).
+    ammo_pip_offset: [i32; 2],
+    /// Phobos `TechnoTypeExt::ShowSpawnsPips=` — whether the spawn row draws
+    /// independently of PipScale (default true).
+    show_spawns_pips: bool,
+    /// Phobos `TechnoTypeExt::SpawnsPipFrame=` — PIPS frame for a filled
+    /// spawn slot (default 1).
+    spawns_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::EmptySpawnsPipFrame=` — PIPS frame for an
+    /// empty spawn slot (default 0).
+    empty_spawns_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::SpawnsPipSize=` — per-slot step override for
+    /// the spawn row; `None` uses `[AudioVisual] Pips.Generic.*Size`.
+    spawns_pip_size: Option<[i32; 2]>,
+    /// Phobos `TechnoTypeExt::SpawnsPipOffset=` — the spawn row's `(X, Y)`
+    /// shift from its native anchor (default `0,0`).
+    spawns_pip_offset: [i32; 2],
+
     /// Whether this building absorbs infantry (Yuri Bio Reactor).
     /// Parsed from `InfantryAbsorb=yes` in rules.ini.
     pub infantry_absorb: bool,
@@ -2820,27 +2842,21 @@ pub struct ObjectType {
     /// value replaces the list, split on `,` without trimming). VERA keeps the
     /// tokens and matches them case-insensitively, as `BuildingTypeClass::Find`
     /// does; an unknown name matches nothing.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_power_plants: Vec<String>,
     /// Phobos `PowerPlantEnhancer.Range=` (`Valueable<Leptons>`): cells read
     /// by `INI_EX::ReadDouble`, then `F2I(cells * 256)`; default 0.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_range: i32,
     /// Phobos `PowerPlantEnhancer.Amount=` (`Valueable<int>`): default 0.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_amount: i32,
     /// Phobos `PowerPlantEnhancer.Factor=` (`Nullable<float>`, constructed
     /// 1.0): `<default>`, `none` and `<none>` reset it to 0.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_factor: f32,
     /// Phobos `PowerPlantEnhancer.MaxCount=` (`Valueable<int>`): default -1
     /// (no limit).
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_max_count: i32,
     /// Phobos `PowerPlant.DamageFactor=` (`Valueable<double>`): the
     /// health-scaling factor for a power plant's output, default 1.0 (the
     /// stock curve).
-    #[cfg(feature = "phobos")]
     power_plant_damage_factor: f64,
 }
 

@@ -481,6 +481,7 @@ impl RuleSet {
                             &country.attach_effect_initial_delays,
                             &country.attach_effect_recreation_delays,
                             country.attach_effect_attach_on_owner_change,
+                            country.disguise_blinking_visibility,
                         ),
                     )
                 })
@@ -551,12 +552,29 @@ impl RuleSet {
             b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
             false.hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
+        // Placement preview is drawing-only, but its authored rules are part
+        // of the match's identity while Phobos plays. Keep a stock game out of
+        // the digest: only hash a non-default global or a building that
+        // authored one of the per-type keys.
+        let placement_preview_changed = !self.placement_preview_globals.is_default()
+            || self.object_list.iter().any(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Building
+                    && (object.placement_preview() != true
+                        || object.placement_preview_shape().is_some()
+                        || object.placement_preview_shape_frame().is_some()
+                        || object.placement_preview_offset() != [0, -15, 1]
+                        || !object.placement_preview_remap()
+                        || object.placement_preview_palette().is_some()
+                        || object.placement_preview_translucency().is_some())
+            });
+        if self.phobos && placement_preview_changed {
             b"phobos-placement-preview-v1".hash(&mut hasher);
             self.placement_preview_globals.hash(&mut hasher);
             self.object_list
                 .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                })
                 .map(|object| {
                     (
                         &object.id,
@@ -841,11 +859,10 @@ impl RuleSet {
                 .map(|(name, terrain)| (name, terrain.armor_id())),
         )
         .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos() {
             // TerrainTypeExt::LoadFromINI retains these across Process calls.
             // They change spawner placement, particle births and RNG draws.
-            b"phobos-retained-ore-spawners-v1".hash(&mut hasher);
+            b"phobos-retained-ore-spawners-v2".hash(&mut hasher);
             Self::by_upper_id(
                 self.terrain_object_types
                     .iter()

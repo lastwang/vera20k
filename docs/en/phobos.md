@@ -18,12 +18,15 @@ match reach the same answer from the same rules, mode and map
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Power plant enhancers](phobos-power-plant-enhancer.md)
 - The image swap (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
 - [Alternate fire FLH](phobos-alternate-flh.md)
 - [Building-provided self-heal](phobos-self-heal.md)
+- [Custom pip sizes and frames](phobos-pip-scale.md)
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
+- [Type select for buildings](phobos-building-type-selectable.md)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
@@ -79,6 +82,7 @@ Supported extensions:
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numeric health/ammo/cargo/timer values near the health bar)
 - [Placement preview](phobos-placement-preview.md) (building artwork and grid translucency while placing)
+- [Custom insignia](phobos-custom-insignia.md) (`[InsigniaTypes]`, per-type shapes and frames, turret/passenger variants and draw offsets)
 - [Sidebar positions](phobos-sidebar-gdi.md) (per-side GDI/NOD sidebar coordinates)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` for `Locomotor=Fly`, per type and globally)

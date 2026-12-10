@@ -255,6 +255,8 @@ impl Simulation {
             kill_witnesses: Default::default(),
             fire_answers: Default::default(),
             commander_profiles: Default::default(),
+            commander_driver: Default::default(),
+            ext_driver: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: None,
             idle_sleep: Default::default(),
@@ -453,6 +455,22 @@ impl Simulation {
     /// The entity store. Read access for systems above sim/.
     pub fn entities(&self) -> &EntityStore {
         &self.substrate.entities
+    }
+
+    /// The raw per-cell occupation bits. Read access for systems above sim/.
+    pub fn raw_cell_occupation(&self) -> &crate::sim::occupancy::RawCellOccupationGrid {
+        &self.substrate.raw_cell_occupation
+    }
+
+    /// The miners' harvest state. Read access for systems above sim/.
+    pub fn miners(&self) -> &crate::sim::miner::MinerStore {
+        &self.substrate.miners
+    }
+
+    /// A fresh stable object id from the world's one identity source
+    /// (`AbstractClass::Create_ID @ 0x00410230`).
+    pub fn allocate_stable_id(&mut self) -> u64 {
+        self.substrate.allocate_stable_id()
     }
 
     /// The authoritative bomb records. Read access for systems above sim/.

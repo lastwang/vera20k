@@ -867,43 +867,36 @@ impl ObjectType {
     }
 
     /// Phobos `PlacementPreview=` (per building type).
-    #[cfg(feature = "phobos")]
     pub fn placement_preview(&self) -> bool {
         self.placement_preview
     }
 
     /// Phobos `PlacementPreview.Shape=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_shape(&self) -> Option<&str> {
         self.placement_preview_shape.as_deref()
     }
 
     /// Phobos `PlacementPreview.ShapeFrame=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_shape_frame(&self) -> Option<i32> {
         self.placement_preview_shape_frame
     }
 
     /// Phobos `PlacementPreview.Offset=` in leptons.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_offset(&self) -> [i32; 3] {
         self.placement_preview_offset
     }
 
     /// Phobos `PlacementPreview.Remap=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_remap(&self) -> bool {
         self.placement_preview_remap
     }
 
     /// Phobos `PlacementPreview.Palette=`.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_palette(&self) -> Option<&str> {
         self.placement_preview_palette.as_deref()
     }
 
     /// Phobos `PlacementPreview.Translucency=`; `None` inherits the global.
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_translucency(
         &self,
     ) -> Option<crate::rules::phobos_placement_preview::Translucency> {
@@ -991,7 +984,6 @@ impl ObjectType {
     /// `PowerPlantEnhancer.PowerPlants` list is non-empty and its `Amount` or
     /// `Factor` actually changes the output (`src/Ext/Building/Hooks.cpp`:
     /// Unlimbo `0x441553`, SetOwningHouse `0x449197`).
-    #[cfg(feature = "phobos")]
     pub fn is_power_plant_enhancer(&self) -> bool {
         !self.power_plant_enhancer_power_plants.is_empty()
             && (self.power_plant_enhancer_amount != 0 || self.power_plant_enhancer_factor != 1.0)
@@ -999,7 +991,6 @@ impl ObjectType {
 
     /// Whether this enhancer's `PowerPlantEnhancer.PowerPlants` list names
     /// `building_type` (case-insensitive, like `BuildingTypeClass::Find`).
-    #[cfg(feature = "phobos")]
     pub fn power_plant_enhancer_enhances(&self, building_type: &str) -> bool {
         self.power_plant_enhancer_power_plants
             .iter()
@@ -1008,31 +999,26 @@ impl ObjectType {
 
     /// `PowerPlantEnhancer.Range` in leptons (`Valueable<Leptons>`); 0
     /// disables the ring.
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_range(&self) -> i32 {
         self.power_plant_enhancer_range
     }
 
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_amount(&self) -> i32 {
         self.power_plant_enhancer_amount
     }
 
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_factor(&self) -> f32 {
         self.power_plant_enhancer_factor
     }
 
     /// Signed `PowerPlantEnhancer.MaxCount`; a non-positive value means no
     /// per-type limit.
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_enhancer_max_count(&self) -> i32 {
         self.power_plant_enhancer_max_count
     }
 
     /// `PowerPlant.DamageFactor`, the multiplier on the health-driven output
     /// loss; 1.0 is the stock curve.
-    #[cfg(feature = "phobos")]
     pub const fn power_plant_damage_factor(&self) -> f64 {
         self.power_plant_damage_factor
     }
@@ -1103,6 +1089,57 @@ impl ObjectType {
     /// Signed PipWrap configuration, before the draw caller's division.
     pub const fn pip_wrap(&self) -> i32 {
         self.pip_wrap
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipFrame=` (PIPS2 frame, default 13).
+    pub const fn ammo_pip_frame(&self) -> i32 {
+        self.ammo_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::EmptyAmmoPipFrame=` (PIPS2 frame, default -1;
+    /// negative draws no empty slot).
+    pub const fn empty_ammo_pip_frame(&self) -> i32 {
+        self.empty_ammo_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipWrapStartFrame=` (default 14).
+    pub const fn ammo_pip_wrap_start_frame(&self) -> i32 {
+        self.ammo_pip_wrap_start_frame
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipSize=`, `None` for the global size.
+    pub const fn ammo_pip_size(&self) -> Option<[i32; 2]> {
+        self.ammo_pip_size
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipOffset=` in pixels (default `0,0`).
+    pub const fn ammo_pip_offset(&self) -> [i32; 2] {
+        self.ammo_pip_offset
+    }
+
+    /// Phobos `TechnoTypeExt::ShowSpawnsPips=` (default true).
+    pub const fn show_spawns_pips(&self) -> bool {
+        self.show_spawns_pips
+    }
+
+    /// Phobos `TechnoTypeExt::SpawnsPipFrame=` (default 1).
+    pub const fn spawns_pip_frame(&self) -> i32 {
+        self.spawns_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::EmptySpawnsPipFrame=` (default 0).
+    pub const fn empty_spawns_pip_frame(&self) -> i32 {
+        self.empty_spawns_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::SpawnsPipSize=`, `None` for the global size.
+    pub const fn spawns_pip_size(&self) -> Option<[i32; 2]> {
+        self.spawns_pip_size
+    }
+
+    /// Phobos `TechnoTypeExt::SpawnsPipOffset=` in pixels (default `0,0`).
+    pub const fn spawns_pip_offset(&self) -> [i32; 2] {
+        self.spawns_pip_offset
     }
 
     /// Building4598A0's current-type query: UnitAbsorb OR InfantryAbsorb.

@@ -19,12 +19,15 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
 - Der Bildtausch (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md)
 - [Selbstheilende Gebäude](phobos-self-heal.md)
+- [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [Sprengkopf-Selbstschaden](phobos-allow-damage-on-self.md)
+- [Gebäudetypauswahl](phobos-building-type-selectable.md)
 
 Der Rest ist noch nicht portiert, daher hat ihn kein Build. Sein Code liegt weiterhin hinter `cfg(feature = "phobos")`, was keine Cargo-Funktion mehr ist; jedes Stück wandert beim Portieren in jeden Build hinter den Phobos-Schalter. Dieser Schalter hat die drei Ebenen von NPatch: die Schlüssel oben, den Datenhauptschalter des Spiels und die Starteinstellung.
 
@@ -57,6 +60,7 @@ Unterstützte Erweiterungen:
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numerische Werte für Gesundheit/Munition/Ladung/Timer in der Nähe der Gesundheitsleiste)
 - [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)
+- [Benutzerdefinierte Insignien](phobos-custom-insignia.md) (`[InsigniaTypes]`, Formen und Frames pro Typ, Turm-/Passagiervarianten und Zeichnungsversätze)
 - [Sidebar positions](phobos-sidebar-gdi.md) (GDI/NOD-Seitenleistenkoordinaten pro Seite)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
 - [Fly wobble switch](phobos-fly-no-wobbles.md) (`FlyNoWobbles` für `Locomotor=Fly`, pro Typ und global)

@@ -311,7 +311,7 @@ impl HouseAiProduction {
 
     /// `BuildingClass::Factory_AI`'s refused naval building (`0x00450220`).
     /// Whether the house still chooses naval buildings.
-    pub(crate) const fn naval_allowed(&self) -> bool {
+    pub const fn naval_allowed(&self) -> bool {
         self.naval_allowed
     }
 
@@ -319,6 +319,8 @@ impl HouseAiProduction {
         self.naval_allowed = false;
     }
 
+    /// The house chooses naval buildings again, as VERA AI's commander lets
+    /// it once a Construction Yard can place a Naval Yard.
     pub(crate) fn allow_naval(&mut self) {
         self.naval_allowed = true;
     }
@@ -468,7 +470,7 @@ pub(crate) fn update_production_choices(
         &*houses,
         ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) {
         return;
     }

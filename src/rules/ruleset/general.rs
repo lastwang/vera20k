@@ -230,6 +230,35 @@ pub struct GeneralRules {
     /// Phobos `[AudioVisual] Pips.SelfHeal.Buildings.Offset=` in pixels,
     /// before the foundation-height and art-`Height` terms.
     pub self_heal_pips_buildings_offset: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Generic.Size=` — a mobile scale row's
+    /// per-slot `(X, Y)` step in pixels (default `4,0`).
+    pub pip_generic_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Generic.Buildings.Size=` — a building scale
+    /// row's per-slot step (default `4,2`).
+    pub pip_generic_buildings_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Ammo.Size=` — a mobile ammo row's step
+    /// (default `4,0`).
+    pub pip_ammo_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Ammo.Buildings.Size=` — a building ammo
+    /// row's step (default `4,2`).
+    pub pip_ammo_buildings_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Tiberiums.Frames=` — PIPS frames per
+    /// Tiberium type, in type-index order. An empty list keeps the Phobos
+    /// fallback: frame 5 for type 1, frame 2 otherwise.
+    pub pip_tiberiums_frames: Vec<i32>,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.EmptyFrame=` — the empty
+    /// Tiberium slot's PIPS frame (default 0).
+    pub pip_tiberiums_empty_frame: i32,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.DisplayOrder=` — Tiberium type
+    /// indices in draw order. Duplicates and out-of-range indices are
+    /// dropped; types the list omits follow in ascending order.
+    pub pip_tiberiums_display_order: Vec<i32>,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.WeedFrame=` — a Weeder's filled
+    /// PIPS frame (default 1).
+    pub pip_tiberiums_weed_frame: i32,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.WeedEmptyFrame=` — a Weeder's
+    /// empty PIPS frame (default 0).
+    pub pip_tiberiums_weed_empty_frame: i32,
     /// `[General] VeteranRatio=` — how many times its own cost an object must
     /// destroy to gain one rank. `RulesClass+0x668`, read at `0x0066EEB0`.
     pub veteran_ratio: f64,
@@ -1438,9 +1467,10 @@ pub struct GeneralRules {
     pub clear_held_scroll_keys_on_pause: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
-    /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
-    /// without Ares (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
-    #[cfg(feature = "phobos")]
+    /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
+    /// key; it acts only with Ares and Phobos running, because Phobos disables
+    /// the hook without Ares
+    /// (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
     pub building_type_selectable: bool,
     /// Phobos `[General] AIFireSale=` (default true): whether a computer
     /// house on its last legs (`0x004FD879..0x004FD904`, no live
@@ -2073,6 +2103,15 @@ impl Default for GeneralRules {
             self_heal_pips_infantry_offset: [25, -35],
             self_heal_pips_units_offset: [33, -32],
             self_heal_pips_buildings_offset: [15, 10],
+            pip_generic_size: [4, 0],
+            pip_generic_buildings_size: [4, 2],
+            pip_ammo_size: [4, 0],
+            pip_ammo_buildings_size: [4, 2],
+            pip_tiberiums_frames: Vec::new(),
+            pip_tiberiums_empty_frame: 0,
+            pip_tiberiums_display_order: Vec::new(),
+            pip_tiberiums_weed_frame: 1,
+            pip_tiberiums_weed_empty_frame: 0,
             veteran_ratio: VETERAN_RATIO_DEFAULT,
             veteran_cap: VETERAN_CAP_DEFAULT,
             computer_base_defense_response: 3,
@@ -2366,7 +2405,6 @@ impl Default for GeneralRules {
             unselectable_spawned_aircraft: true,
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
-            #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
@@ -2869,6 +2907,52 @@ impl GeneralRules {
         let airstrike_line_z_adjust = phobos_read(|| {
             audio_visual.read_ares_int("AirstrikeLineZAdjust", defaults.airstrike_line_z_adjust)
         });
+        // Phobos PipScale globals are `[AudioVisual]` reads, independent of
+        // ReadGeneral, so they bind before the missing-[General] return too.
+        let pip_generic_size = phobos_read(|| {
+            audio_visual.read_phobos_int_pair("Pips.Generic.Size", defaults.pip_generic_size)
+        });
+        let pip_generic_buildings_size = phobos_read(|| {
+            audio_visual.read_phobos_int_pair(
+                "Pips.Generic.Buildings.Size",
+                defaults.pip_generic_buildings_size,
+            )
+        });
+        let pip_ammo_size = phobos_read(|| {
+            audio_visual.read_phobos_int_pair("Pips.Ammo.Size", defaults.pip_ammo_size)
+        });
+        let pip_ammo_buildings_size = phobos_read(|| {
+            audio_visual
+                .read_phobos_int_pair("Pips.Ammo.Buildings.Size", defaults.pip_ammo_buildings_size)
+        });
+        let pip_tiberiums_frames = phobos_read(|| {
+            audio_visual
+                .read_phobos_int_list("Pips.Tiberiums.Frames")
+                .unwrap_or_else(|| defaults.pip_tiberiums_frames.clone())
+        });
+        let pip_tiberiums_empty_frame = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "Pips.Tiberiums.EmptyFrame",
+                defaults.pip_tiberiums_empty_frame,
+            )
+        });
+        let pip_tiberiums_display_order = phobos_read(|| {
+            audio_visual
+                .read_phobos_int_list("Pips.Tiberiums.DisplayOrder")
+                .unwrap_or_else(|| defaults.pip_tiberiums_display_order.clone())
+        });
+        let pip_tiberiums_weed_frame = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "Pips.Tiberiums.WeedFrame",
+                defaults.pip_tiberiums_weed_frame,
+            )
+        });
+        let pip_tiberiums_weed_empty_frame = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "Pips.Tiberiums.WeedEmptyFrame",
+                defaults.pip_tiberiums_weed_empty_frame,
+            )
+        });
         let mut ice = defaults.ice.clone();
         ice.read_audio_visual(&audio_visual);
         let Some(general) = ini.section("General") else {
@@ -2911,6 +2995,15 @@ impl GeneralRules {
                 color_add_use_8bit_rgb,
                 airstrike_line_color,
                 airstrike_line_z_adjust,
+                pip_generic_size,
+                pip_generic_buildings_size,
+                pip_ammo_size,
+                pip_ammo_buildings_size,
+                pip_tiberiums_frames,
+                pip_tiberiums_empty_frame,
+                pip_tiberiums_display_order,
+                pip_tiberiums_weed_frame,
+                pip_tiberiums_weed_empty_frame,
                 ..defaults
             };
         };
@@ -3099,6 +3192,15 @@ impl GeneralRules {
                     defaults.self_heal_pips_buildings_offset,
                 )
             }),
+            pip_generic_size,
+            pip_generic_buildings_size,
+            pip_ammo_size,
+            pip_ammo_buildings_size,
+            pip_tiberiums_frames,
+            pip_tiberiums_empty_frame,
+            pip_tiberiums_display_order,
+            pip_tiberiums_weed_frame,
+            pip_tiberiums_weed_empty_frame,
             veteran_ratio: general.read_double("VeteranRatio", VETERAN_RATIO_DEFAULT),
             veteran_cap: general.read_double("VeteranCap", VETERAN_CAP_DEFAULT),
             computer_base_defense_response: ai.read_int(
@@ -3505,9 +3607,9 @@ impl GeneralRules {
             unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
-            #[cfg(feature = "phobos")]
-            building_type_selectable: crate::rules::ares_switch::ares_way()
-                && general.read_bool("BuildingTypeSelectable", false),
+            building_type_selectable: phobos_read(|| {
+                general.read_bool("BuildingTypeSelectable", false)
+            }),
             ai_fire_sale: phobos_read(|| general.read_bool("AIFireSale", true)),
             ai_fire_sale_delay: phobos_read(|| general.read_int("AIFireSaleDelay", 0)),
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
