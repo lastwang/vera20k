@@ -84,9 +84,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::team_took_damage;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_fire::terrain_catch_fire;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -149,7 +147,6 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
-            &self.substrate.slave_managers,
             &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -162,7 +159,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.receiver_fixture,
             &self.active_wave_links,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &self.map,
             &self.power_states,
@@ -180,7 +177,6 @@ fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -193,7 +189,7 @@ fn respond_to_base_attack(
     alliances: &HouseAlliances,
     receiver_fixture: &mut ReceiverFixture,
     active_wave_links: &ActiveWaveLinks,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     power_states: &PowerStates,
@@ -229,7 +225,6 @@ fn respond_to_base_attack(
         playfield_size_height,
         occupancy,
         entities,
-        slave_managers,
         bombs,
         call_follow_ups,
         voxel_anims,
@@ -1446,7 +1441,7 @@ fn commit_entity(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -1580,6 +1575,7 @@ fn commit_entity(
         if shield_receipt
             .as_ref()
             .is_some_and(|receipt| receipt.shield_damage_positive)
+            && rules.phobos()
             && world
                 .interner
                 .warhead_type(event.warhead_ref, rules)
@@ -1777,12 +1773,13 @@ fn commit_entity(
                 .get(target_id)
                 .is_some_and(|target| !target.berserk.is_active());
         if starts_berserk {
-            leave_team(
-                world.object_placement_scope_depth(),
+            let placement_scope_depth = world.object_placement_scope_depth();
+            crate::sim::teams::leave_team(
+                placement_scope_depth,
                 &mut world.substrate.entities,
                 &mut world.substrate.call_follow_ups,
                 &world.session,
-                &mut world.team_script_vm,
+                &mut *world.team_script_vm,
                 &world.houses,
                 &mut world.trigger_runtime,
                 target_id,
@@ -2031,13 +2028,15 @@ fn commit_entity(
 
         // Phobos `TechnoClass_ReceiveDamage_Decloak @ 0x00702819` replaces the
         // retail call with a per-warhead switch: only an admitting warhead
-        // reaches `Uncloak(false)`, and a missing extension skips it.
-        #[cfg(feature = "phobos")]
+        // reaches `Uncloak(false)`, and a missing extension skips it. The hook
+        // is installed only while the game's Phobos switch is on; with it off
+        // the retail rule applies, apart from Ares's unaffected skip above.
         let uncloak_after_damage = uncloak_after_damage
-            && world
-                .interner
-                .warhead_type(event.warhead_ref, rules)
-                .is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead));
+            && (!rules.phobos()
+                || world
+                    .interner
+                    .warhead_type(event.warhead_ref, rules)
+                    .is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead)));
 
         // `0x0070281D`, in its native slot: after the `ToProtect` response
         // (`0x007027E9`); Object's Kill/Destroy have already returned. The
@@ -2142,7 +2141,7 @@ fn commit_entity(
                     &world.fog,
                     &world.house_alliances,
                     &world.active_wave_links,
-                    &world.team_script_vm,
+                    &*world.team_script_vm,
                     &world.houses,
                     world.map.resolved_terrain.as_ref(),
                     world.map.overlay_grid.as_ref(),
@@ -2443,14 +2442,13 @@ fn commit_entity(
             .get(target_id)
             .is_some_and(|target| target.category() != EntityCategory::Structure)
         {
-            team_took_damage(
+            world.team_script_vm.team_took_damage(
                 &world.substrate.occupancy,
                 &world.substrate.entities,
                 &world.substrate.voxel_anims,
                 &world.interner,
                 &world.terrain_objects,
                 &world.house_alliances,
-                &mut world.team_script_vm,
                 world.map.resolved_terrain.as_ref(),
                 world.map.overlay_grid.as_ref(),
                 world.session.binary_frame(),
@@ -2639,7 +2637,7 @@ fn commit_entity(
                 &world.fog,
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 world.map.resolved_terrain.as_ref(),

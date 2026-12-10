@@ -2870,6 +2870,12 @@ fn composition_root_slots_are_owner_types() {
         ),
         (
             "Simulation",
+            "team_script_vm",
+            "a boxed `sim::teams::TeamRoster`: the world asks its teams only that trait's \
+             operations; the state behind it is checked as TeamScriptVm (BEHIND_TRAITS)",
+        ),
+        (
+            "Simulation",
             "map",
             "the map root, whose own slots are checked as WorldMap; the object pass counts \
              it as one owner",
@@ -2968,6 +2974,14 @@ fn composition_root_slots_are_owner_types() {
         .filter(|&&(root, slot, _)| !pins_used.contains(&(root, slot.to_string())))
         .collect();
     assert!(stale.is_empty(), "stale PINNED entr(ies): {stale:?}");
+    // The state behind a slot pinned as a trait object is an owner struct
+    // too, though the slot's type no longer names it.
+    const BEHIND_TRAITS: &[&str] = &["TeamScriptVm"];
+    for state in BEHIND_TRAITS {
+        if let Err(why) = owner_type_verdict(&structs, state) {
+            panic!("{state}, the state behind a trait-object slot, {why}");
+        }
+    }
 }
 
 #[test]
@@ -3038,6 +3052,33 @@ fn owner_type_verdict(
     } else {
         Err(format!("has non-private fields {open:?}"))
     }
+}
+
+/// The world keeps its teams as a boxed `sim::teams::TeamRoster`. Only the
+/// team scripts' own code takes the team scripts back out of that box (`vm`,
+/// `vm_mut`); every other module asks the trait.
+#[test]
+fn team_script_vm_handle_stays_with_the_team_scripts() {
+    const TEAM_SCRIPTS: &[&str] = &[
+        "sim/team_script_vm/",
+        "sim/team_script_vm.rs",
+        "sim/ai_team_creation.rs",
+    ];
+    let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
+        .into_iter()
+        .filter(|(_, code)| code.contains(".vm()") || code.contains(".vm_mut()"))
+        .map(|(rel, _)| rel)
+        .partition(|rel| TEAM_SCRIPTS.iter().any(|own| rel.starts_with(own)));
+    assert!(
+        !own.is_empty(),
+        "the scan finds no use of the handle in the team scripts themselves"
+    );
+    assert!(
+        outside.is_empty(),
+        "production code outside the team scripts takes them out of the world's \
+         TeamRoster box: {outside:?}\nAsk `sim::teams::TeamRoster` for what the \
+         code needs, or give the trait that operation."
+    );
 }
 
 /// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`
@@ -3274,7 +3315,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     const CELL_MAP: &str =
         "a generic cell-keyed container; every CellMap is a private field of its owner";
     const DEFINITIONS: &str = "a generic container of the team AI's definitions by name; every \
-                               Definitions is a private field of TeamScriptVm";
+                               Definitions is a field of TeamDefinitions that only sim::teams sees";
     const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
                              ResolvedTerrainGrid owns every write to its cells";
     const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
@@ -3390,12 +3431,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
              shared only with a presentation copy the host drops first (docs/en/sim-thread.md)",
         ),
-        ("sim/team_script_vm/definitions.rs", "get_mut", DEFINITIONS),
-        (
-            "sim/team_script_vm/definitions.rs",
-            "get_or_insert_with",
-            DEFINITIONS,
-        ),
+        ("sim/teams/table.rs", "get_mut", DEFINITIONS),
+        ("sim/teams/table.rs", "get_or_insert_with", DEFINITIONS),
         (
             "sim/world/frame_channel.rs",
             "emit_and_finish",
