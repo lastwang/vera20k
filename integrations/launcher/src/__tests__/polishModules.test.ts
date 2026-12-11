@@ -32,6 +32,7 @@ import {
   uiLangFlagCode,
 } from '../features/flags';
 import { CHAT_TRANSLATION_LANGUAGES } from '../features/rmgAndChat';
+import { I18N, UI_LANG_OPTIONS } from '../i18n/translations';
 import type { EngineExitEvent, LocalMapEntry, OnlineCatalogMap, ProbeCampaign } from '../backend/tauriBridge';
 
 const sampleLocal: LocalMapEntry = {
@@ -635,6 +636,28 @@ describe('campaignMeta', () => {
       getMissionFlavor('SOV02SMD.MAP').briefingVi
     );
 
+    // Live localized Latin-script retail briefings for new languages (es/pt-BR/tr/sv) are preserved rather than clobbered with English
+    const esRetailMission = {
+      scenario: 'ALL01UMD.MAP',
+      name: 'Operation: Time Lapse',
+      briefing: 'Yuri está a punto de reactivar su Dominador Psíquico.\n\nObjetivo 1: Captura las plantas de energía.',
+    };
+    expect(resolveLocalizedMissionBriefing(esRetailMission, all01, 'es', 'hint')).toBe(esRetailMission.briefing);
+    expect(resolveLocalizedMissionBriefing(esRetailMission, all01, 'pt-BR', 'hint')).toBe(esRetailMission.briefing);
+    expect(resolveLocalizedMissionBriefing(esRetailMission, all01, 'tr', 'hint')).toBe(esRetailMission.briefing);
+    expect(resolveLocalizedMissionBriefing(esRetailMission, all01, 'sv', 'hint')).toBe(esRetailMission.briefing);
+
+    // Cyrillic, Hangul, and Arabic retail briefings fall back cleanly when the launcher is switched to English or German
+    for (const foreignBriefing of [
+      'Юрий готовит Психический Доминатор.\n\nЗадача 1: Захватите электростанции.',
+      '유리가 사이킥 도미네이터를 가동하려 합니다.\n\n목표 1: 발전소를 점령하세요.',
+      'يوري على وشك تشغيل المسيطر النفسي.\n\nالهدف 1: استولِ على محطات الطاقة.',
+    ]) {
+      const m = { scenario: 'ALL01UMD.MAP', name: 'Operation: Time Lapse', briefing: foreignBriefing };
+      expect(resolveLocalizedMissionBriefing(m, all01, 'en', 'hint')).toBe(all01.briefingEn);
+      expect(resolveLocalizedMissionBriefing(m, all01, 'de', 'hint')).toBe(all01.briefingDe);
+    }
+
     // Missing retail country INI IDs and Yuri's Army alias map to flags
     expect(resolveCountryFlagCode('Africans')).toBe('ly');
     expect(resolveCountryFlagCode('Arabs')).toBe('iq');
@@ -668,6 +691,16 @@ describe('campaignMeta', () => {
 
     // German avatar, audio cue, preset, invite, and preflight localization
     expect(avatarLabel(COMMANDER_AVATARS[1], 'de')).toBe('Chrono-Legionär');
+    expect(COMMANDER_AVATARS.every((a) => a.labelEn && a.labelZh && a.labelDe && a.labelTh && a.labelVi)).toBe(true);
+    const commissar = COMMANDER_AVATARS.find((a) => a.id === 'red-commissar')!;
+    expect(avatarLabel(commissar, 'de')).toBe('Rote Kommissarin');
+    expect(avatarLabel(commissar, 'zh-CN')).toBe('赤色政委');
+    const desolator = COMMANDER_AVATARS.find((a) => a.id === 'desolator')!;
+    expect(avatarLabel(desolator, 'de')).toBe('Verwüster');
+    expect(avatarLabel(desolator, 'zh-CN')).toBe('辐射工兵');
+    const psiAdept = COMMANDER_AVATARS.find((a) => a.id === 'psi-adept')!;
+    expect(avatarLabel(psiAdept, 'de')).toBe('Psi-Adept');
+    expect(avatarLabel(psiAdept, 'zh-CN')).toBe('心灵使徒');
     expect(getAudioCueLabel('matchFound', 'de').label).toContain('Schnelles Spiel');
     expect(Object.values(AUDIO_CUE_SPECS).every((s) => s.labelDe.length > 0 && s.descDe.length > 0)).toBe(true);
     expect(presetLabel(BUILTIN_SKIRMISH_PRESETS[0], 'de')).toBe('Turnier-Standard');
@@ -749,13 +782,22 @@ describe('campaignMeta', () => {
     openPostMatchModal(sampleExit, { mode: 'skirmish', mapName: 'Tour of Egypt', modFolder: 'MentalOmega', startedEpochMs: 1700000000000 }, null, postMatchCtx);
     expect(postMatchHtml).toContain('MentalOmega');
 
-    // Inline SVG flags: all 22 codes valid XML with zero id="", localized CSF labels, prototype-key & XSS safe
+    // Inline SVG flags: all 23 codes valid XML with zero id="", localized CSF labels, prototype-key & XSS safe
     expect(uiLangFlagCode('en')).toBe('us');
-    expect(uiLangFlagCode('de')).toBe('de');
     expect(uiLangFlagCode('zh-CN')).toBe('cn');
+    expect(uiLangFlagCode('zh-TW')).toBe('tw');
+    expect(uiLangFlagCode('de')).toBe('de');
+    expect(uiLangFlagCode('es')).toBe('es');
+    expect(uiLangFlagCode('pt-BR')).toBe('br');
+    expect(uiLangFlagCode('ru')).toBe('ru');
+    expect(uiLangFlagCode('ko')).toBe('kr');
+    expect(uiLangFlagCode('ar')).toBe('sa');
     expect(uiLangFlagCode('th')).toBe('th');
     expect(uiLangFlagCode('vi')).toBe('vn');
+    expect(uiLangFlagCode('tr')).toBe('tr');
+    expect(uiLangFlagCode('sv')).toBe('se');
     expect(resolveChatLangFlagCode('en')).toBe('us');
+    expect(resolveChatLangFlagCode('pt-br')).toBe('br');
     expect(resolveChatLangFlagCode('vi')).toBe('vn');
     expect(resolveCountryFlagCode('Great Britain')).toBe('gb');
     const coverFlag = renderFlagSvg('us', { cover: true, className: 'opacity-90' });
@@ -833,6 +875,14 @@ describe('campaignMeta', () => {
       'Nga',
     ]) {
       expect(resolveCountryFlagCode(country), `Country ${country} should map to a flag`).not.toBeNull();
+    }
+    for (const opt of UI_LANG_OPTIONS) {
+      for (const [enKey, locLabel] of Object.entries(I18N[opt.code].countries)) {
+        const expectedFlag = resolveCountryFlagCode(enKey);
+        expect(resolveCountryFlagCode(locLabel), `Country ${opt.code}:${locLabel} should map to ${expectedFlag}`).toBe(
+          expectedFlag
+        );
+      }
     }
     expect(resolveCountryFlagCode('Pacific Front')).toBeNull();
     expect(resolveCountryFlagCode('constructor')).toBeNull();

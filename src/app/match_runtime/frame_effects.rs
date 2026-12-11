@@ -6,12 +6,12 @@ use super::deferred_effects::{DeferredClientEffects, DeferredEffect};
 use super::sound_dispatch::dispatch_sim_sound_events;
 use crate::app::input::messages::HudMessage;
 use crate::app::input::planning_mode::PlanningInputState;
+use crate::app::input::state::BandBoxState;
 use crate::app::presentation::building_anim::SoundPlaybackInputs;
 use crate::app::sidebar_projection::SidebarModel;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
 use crate::audio::sfx::SfxPlayer;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::selection::SelectionState;
 use crate::sim::world::{
     ClientWorld, FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
     OutcomeWaitBoundary, SimSoundEvent, Simulation, SoundBoundary, TacticalRadarBoundary,
@@ -30,7 +30,7 @@ pub(crate) fn apply_deferred_effects(
         match effect {
             DeferredEffect::TacticalRadar(available) => {
                 crate::app::presentation::building_anim::set_local_tactical_radar(
-                    match_state,
+                    &mut match_state.presentation_mut(),
                     sfx_player,
                     available,
                 );
@@ -42,18 +42,18 @@ pub(crate) fn apply_deferred_effects(
                     .map(|rt| &rt.resources.rules);
                 // The tick already issued the PLANCOMMIT; without a world
                 // this leaves the mode and queues EndPlanningModeSound only.
-                let input = &mut match_state.input;
-                let _ = input.planning.set_active(
+                let (planning, selection_state) = match_state.input.planning_and_selection_mut();
+                let _ = planning.set_active(
                     false,
                     None,
                     rules,
-                    &mut input.selection_state,
-                    &mut match_state.match_audio.sound_events,
+                    selection_state,
+                    match_state.match_audio.sound_events_mut(),
                 );
             }
             DeferredEffect::ProductionRequestCleared(type_id) => match_state
                 .match_presentation
-                .sidebar_projection
+                .sidebar_mut().projection_mut()
                 .model
                 .clear_production_request(type_id),
             // Recorded only when the sim emits Ares bounty text, so this runs in every game.
@@ -61,8 +61,7 @@ pub(crate) fn apply_deferred_effects(
                 if let Some(rt) = match_state.sim_runtime.runtime() {
                     match_state
                         .match_presentation
-                        .flying_credits
-                        .borrow_mut()
+                        .flying_credits_mut()
                         .admit(rt.simulation.client_world(), &rt.resources.rules, text);
                 }
             }
@@ -118,7 +117,7 @@ pub(crate) struct FrameClientBoundary<'a> {
     output: &'a mut SoundEventQueue,
     admit_radar: &'a mut RadarAdmission<'a>,
     tactical_radar: Option<&'a mut TacticalRadarSetter<'a>>,
-    planning: Option<(&'a mut PlanningInputState, &'a mut SelectionState)>,
+    planning: Option<(&'a mut PlanningInputState, &'a mut BandBoxState)>,
     /// [`super::session::MatchSession::latency_fudge`] as the frame began;
     /// only the frame's lifecycle outputs change it, after the frame.
     latency_fudge: i32,
@@ -230,7 +229,7 @@ impl<'a> FrameClientBoundary<'a> {
     pub(crate) fn with_planning(
         mut self,
         planning: &'a mut PlanningInputState,
-        selection: &'a mut SelectionState,
+        selection: &'a mut BandBoxState,
     ) -> Self {
         self.planning = Some((planning, selection));
         self
@@ -641,7 +640,7 @@ mod tactical_radar_tests {
             None
         };
         let mut planning = PlanningInputState::default();
-        let mut selection = SelectionState::new();
+        let mut selection = BandBoxState::new();
         let mut sounds = SoundEventQueue::new();
         planning.set_active(
             true,

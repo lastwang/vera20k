@@ -693,6 +693,18 @@ pub struct ObjectType {
     /// authored `[DigitalDisplayTypes]` names in list order. Empty means the
     /// techno uses its category's `[AudioVisual]` default list.
     digital_display_types: Vec<String>,
+    /// Phobos `TechnoTypeExt::MakesWake` (`MakesWake=`): `None` follows the
+    /// `[AudioVisual]` switch for the active locomotor.
+    makes_wake: Option<bool>,
+    /// Phobos `TechnoTypeExt::Wake` (`Wake=`): `None` follows
+    /// `[General] Wake`.
+    wake: Option<String>,
+    /// Phobos `TechnoTypeExt::Wake_Grapple` (`Wake.Grapple=`): `None`
+    /// follows `[General] Wake.Grapple`, then this type's `Wake`.
+    wake_grapple: Option<String>,
+    /// Phobos `TechnoTypeExt::Wake_Sinking` (`Wake.Sinking=`): `None`
+    /// follows `[General] Wake.Sinking`, then this type's `Wake`.
+    wake_sinking: Option<String>,
     /// Phobos `PassengerDeletion.*` (`Ext/TechnoType/Body.cpp:1389-1399`);
     /// `None` when the merged section configures no positive rate.
     phobos_passenger_deletion:
@@ -783,6 +795,20 @@ pub struct ObjectType {
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
     pub speed: i32,
+    /// Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the Drive/Ship
+    /// multiplier while this type is at or below
+    /// `[AudioVisual] ConditionYellow`. `None` inherits
+    /// `[General] DamagedSpeed` (stock `0.75`).
+    pub(crate) damaged_speed: Option<NativeF64Bits>,
+    /// Phobos `SubterraneanHeight=` (`TechnoTypeExt::SubterraneanHeight`, a
+    /// `Nullable<int>`): the Z a Tunnel unit travels at. `None` uses
+    /// `[General] SubterraneanHeight`.
+    pub subterranean_height: Option<i32>,
+    /// Phobos `SubterraneanSpeed=`: horizontal Tunnel speed in whole
+    /// leptons/frame, read through Phobos' `ReadSpeed` (a fractional value is
+    /// converted by `(v * 256) / 100`). `None` (an absent or negative key)
+    /// uses `[General] SubterraneanSpeed`.
+    pub subterranean_speed: Option<i32>,
     /// `WalkRate=` — signed native-frame divisor for Foot body animation.
     /// TechnoTypeClass owns this value; art.ini owns only the frame layout.
     pub walk_rate: i32,
@@ -998,6 +1024,12 @@ pub struct ObjectType {
     pub phobos_falling_down_damage_water: Option<f64>,
     /// Phobos `FallingDownDamage.AllowEMP`; `None` inherits the global.
     pub phobos_falling_down_allow_emp: Option<bool>,
+    /// Phobos `TechnoTypeExt::Explodes_KillPassengers` (`Nullable<bool>`);
+    /// `None` inherits `[General] Explodes.KillPassengers`, default true.
+    pub phobos_explodes_kill_passengers: Option<bool>,
+    /// Phobos `BuildingTypeExt::Explodes_DuringBuildup` (`Nullable<bool>`);
+    /// `None` inherits `[General] Explodes.DuringBuildup`, default true.
+    pub phobos_explodes_during_buildup: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
@@ -1491,6 +1523,14 @@ pub struct ObjectType {
     /// Phobos `UnitTypeExt`'s three `OreGathering.*` lists, retained per
     /// VehicleType and read by the harvester's gather overlay.
     ore_gathering: PhobosOreGathering,
+    /// Phobos `TechnoTypeExt::ParadropMission` (`Nullable<Mission>`): a human
+    /// house's paradropped Infantry or Unit of this type takes this mission,
+    /// or the global value when unset.
+    paradrop_mission: Option<crate::rules::mission_data::MissionType>,
+    /// Phobos `TechnoTypeExt::AIParadropMission` (`Nullable<Mission>`): an AI
+    /// house's paradropped Infantry or Unit of this type takes this mission,
+    /// or the global value when unset.
+    ai_paradrop_mission: Option<crate::rules::mission_data::MissionType>,
     /// `NukeSilo=` (BuildingType `+0x16BA`, ReadBool at `0x00460A45`,
     /// constructor clear at `0x0045E127`): `SuperClass::Launch @ 0x006CC390`
     /// fires a `MultiMissile` weapon from the first such type granting it,
@@ -1543,6 +1583,12 @@ pub struct ObjectType {
     /// clears it (`0x007470D0`). `CellClass::PickupCrate @ 0x00481A00` rejects
     /// every drawn type without it (`0x004821BD`).
     pub crate_goodie: bool,
+    /// Phobos `[VehicleType] CrateGoodie.RerollChance=`
+    /// (`UnitTypeExt::CrateGoodie_RerollChance`, default 0.0). At the Unit
+    /// crate's draw (`0x004821BD`, hook `CellClass_GoodieCheck_CrateGoodie`)
+    /// a `CrateGoodie=` type is rejected and the pick retried when
+    /// `chance >= Scenario RandomDouble()`. A stock game reads no such key.
+    pub crate_goodie_reroll_chance: NativeF64Bits,
     /// UnitType+E1A, CarriesCrate (845DE0): ctor74715B clears it;
     /// ReadINI74771F..74773F uses ReadBool5295F0 with the current value.
     /// UnitReceiveDamage73838A also requires the appropriate Scenario flag.
@@ -1667,10 +1713,11 @@ pub struct ObjectType {
     /// a *parent* it shortens the per-launch delay from 20 to 9 frames. No stock
     /// YR parent sets it, so the 9-frame branch is unreachable in stock play.
     pub missile_spawn: bool,
-    /// `NoSpawnAlt=yes` — swap to the `<TYPE>WO` art while the pool is empty.
-    /// Holds that art's name, built once from the section name; `None` for
-    /// `NoSpawnAlt=no`.
-    no_spawn_alt_model: Option<String>,
+    /// `NoSpawnAlt=yes` — swap to the `<Image>WO` art while the pool is empty.
+    /// The name is not stored here: the `WO` model is named from the type's
+    /// voxel image (`voxel_frame_catalog::no_spawn_alt_variant_id`), and
+    /// `Image=` is read after this constructor (`object_image::read_input`).
+    no_spawn_alt: bool,
 
     // -- Slave Miner / economy fields --
     /// Infantry type enslaved/spawned by this unit (Enslaves= in rules.ini, YR only).
@@ -1750,6 +1797,12 @@ pub struct ObjectType {
     /// Native `AircraftTypeClass` construction defaults this true; other
     /// categories inherit the false `TechnoTypeClass` default.
     pub considered_aircraft: bool,
+    /// Phobos `TeamMember.ConsideredAs=`: the TechnoTypes this type may be
+    /// counted as while recruiting or when a team asks for its missing
+    /// members. The list is kept in INI order; a candidate still has to be of
+    /// the searched class, because native recruitment walks only the class
+    /// array of the TaskForce entry's type.
+    pub team_member_considered_as: Vec<String>,
     /// Foot draw coefficients: TechnoType constructor 0x710AF0 (+0xDC0..0xDCC)
     /// and ReadINI 0x71541C onward. Absent keys retain 10/5/10/0; these are
     /// combined by signed maximum, not added (Foot 0x4DAFF0).
@@ -1956,6 +2009,10 @@ pub struct ObjectType {
     /// rules.ini. Also selects the deployed self-irradiate mission behaviour
     /// for deploy-fire units whose deploy weapon emits radiation.
     pub immune_to_radiation: bool,
+    /// `[TechnoType] ImmuneToVeins=`: Phobos `AnimExt::VeinAttackAI` skips this
+    /// type exactly as it skips the `VEIN_PROOF` ability. Stock YR authors it
+    /// on many TechnoTypes; the constructor default is false.
+    pub immune_to_veins: bool,
     /// Allows this object to be admitted as its own ground AoE receiver.
     /// CrushWarhead independently admits self regardless of this flag.
     pub damage_self: bool,
@@ -2255,7 +2312,6 @@ pub struct ObjectType {
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`: re-enables the undeployed
     /// `Approach_Target` arm at `0x00522434` for this type. Unset defers to
     /// `[General] InfantryAutoDeploy`.
-    #[cfg(feature = "phobos")]
     pub infantry_auto_deploy: Option<bool>,
 
     /// Maximum number of garrison occupants for CanBeOccupied buildings.

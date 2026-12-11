@@ -832,7 +832,9 @@ struct ReplayEnding {
     terminal_score_snapshot: Option<crate::sim::score::TerminalScoreSnapshot>,
 }
 
-pub const REPLAY_VERSION: u32 = 6;
+/// 7: the command stream may hold VERA's per-building superweapon launch
+/// (`SuperBuildingPlaceRecord`, 0x35), which a version-6 build cannot run.
+pub const REPLAY_VERSION: u32 = 7;
 const REPLAY_STARTUP_VERSION: u32 = 6;
 
 mod blueprint;
@@ -1421,7 +1423,6 @@ impl ReplayPlayback {
         replay: std::sync::Arc<ReplayLog>,
         tick_ms: u32,
     ) -> Result<Self> {
-        #[cfg(feature = "debug-tools")]
         runtime
             .simulation
             .set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
@@ -1717,7 +1718,6 @@ impl ReplayRunner {
         tick_ms: u32,
         poll_triggers: bool,
     ) -> Vec<Option<u64>> {
-        #[cfg(feature = "debug-tools")]
         sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
         // The diagnostic playback must be constructed from the recorded seed.
         assert_eq!(
@@ -1809,11 +1809,12 @@ mod tests {
 
     #[test]
     fn obsolete_diagnostic_replay_versions_are_rejected_before_startup_decode() {
-        let old_log = br#"{"header":{"version":5},"startup":{"version":4},"ticks":[]}"#;
+        // Version 6 predates the per-building superweapon launch (0x35).
+        let old_log = br#"{"header":{"version":6},"startup":{"version":6},"ticks":[]}"#;
         let error = ReplayLog::decode_json(old_log).unwrap_err().to_string();
-        assert!(error.contains("incompatible diagnostic replay version 5; expected 6"));
+        assert!(error.contains("incompatible diagnostic replay version 6; expected 7"));
 
-        let old_startup = br#"{"header":{"version":6},"startup":{"version":5},"ticks":[]}"#;
+        let old_startup = br#"{"header":{"version":7},"startup":{"version":5},"ticks":[]}"#;
         let error = ReplayLog::decode_json(old_startup).unwrap_err().to_string();
         assert!(error.contains("incompatible replay startup version 5; expected 6"));
     }

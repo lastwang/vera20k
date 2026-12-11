@@ -563,12 +563,25 @@ impl MatchSession {
     }
 
     /// `GameMode` while the shell holds it; `None` while the installed world
-    /// does ([`super::state::MatchState::session_mode`] reads either).
+    /// does ([`Self::active_mode`] reads either).
     pub fn shell_mode(&self) -> Option<SessionMode> {
         match self.mode {
             ModeHolder::Shell(mode) => Some(mode),
             ModeHolder::World => None,
         }
+    }
+
+    /// The active `GameMode`, whether currently held by the shell or by the
+    /// installed simulation world.
+    pub fn active_mode(
+        &self,
+        world: Option<&crate::sim::scenario_session::ScenarioSession>,
+    ) -> SessionMode {
+        self.shell_mode().unwrap_or_else(|| {
+            world
+                .expect("only an installed world holds GameMode")
+                .game_mode()
+        })
     }
 
     /// A fresh world built with the shell's `GameMode` takes it over at
@@ -1468,6 +1481,25 @@ fn admit_network_start_roster(launch: &SkirmishLaunchSession) -> anyhow::Result<
         "network start requires an exact map selection"
     );
     Ok(())
+}
+
+/// Resolve the display name for the network setup's selected scenario,
+/// preferring accepted host metadata before falling back to the local catalog.
+pub fn map_display_name<'a>(
+    scenario_catalog: &'a crate::app::scenario_catalog::ScenarioCatalog,
+    session: &'a MatchSession,
+) -> Option<&'a str> {
+    let file = session.network_setup()?.selected_map_file.as_deref()?;
+    session
+        .network_map_metadata()
+        .map(|metadata| metadata.display_name.as_str())
+        .or_else(|| {
+            scenario_catalog
+                .shell_maps()
+                .iter()
+                .find(|map| map.file_name.eq_ignore_ascii_case(file))
+                .map(|map| map.display_name.as_str())
+        })
 }
 
 #[cfg(all(test, tests_app_match))]

@@ -32,16 +32,15 @@ pub(crate) fn apply_lan_receive_effects(
     }
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
     );
     if let Some(effects) = beacon {
-        crate::app::input::beacon::apply_beacon_effects(
+        state.match_state.apply_beacon_effects(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
             &state.strings,
@@ -68,8 +67,8 @@ pub(crate) fn apply_lan_receive_effects(
     crate::app::ui_sound::play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             ),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
@@ -97,34 +96,29 @@ pub(crate) fn post_connection_line(
     destroyed: ConnectionDestroyed,
 ) {
     let color = crate::app::input::messages::HouseLineColor::Country;
+    let mut ctx = match_state.message_ctx(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        rules_source,
+        shell_rules,
+        settings,
+    );
     match destroyed.player {
         Some(player) => crate::app::input::messages::post_player_house_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+            &mut ctx,
             strings,
             sounds,
-            settings,
             destroyed.key,
             destroyed.owner,
             &player,
             color,
         ),
         None => crate::app::input::messages::post_house_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+            &mut ctx,
             strings,
             sounds,
-            settings,
             destroyed.key,
             destroyed.owner,
             color,
@@ -222,7 +216,6 @@ pub(crate) fn drain_departures(
 /// slows to its slowest player without a line. A game speed this player set
 /// that the relay refused gets a line saying why. A speed someone set is the
 /// GAMESPEED event's own line (`HudMessage::PlayerChangedSpeed`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn post_speed_changes(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -231,7 +224,7 @@ pub(crate) fn post_speed_changes(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -262,19 +255,16 @@ pub(crate) fn post_speed_changes(
                 SpeedRefusal::Unavailable => "VERA:GameSpeedUnavailable",
             }),
         };
-        crate::app::input::messages::post_relay_notice(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &text,
         );
+        crate::app::input::messages::post_relay_notice(&mut ctx, sounds, &text);
     }
 }
 
@@ -282,7 +272,6 @@ pub(crate) fn post_speed_changes(
 /// far, one line each naming who asked. A line without a name would say no
 /// more than the pause's own notice (`messages::show_status_notices`), so
 /// there is none.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn post_pause_changes(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -291,7 +280,7 @@ pub(crate) fn post_pause_changes(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -314,19 +303,16 @@ pub(crate) fn post_pause_changes(
             "VERA:PlayerResumedGame"
         };
         let text = crate::i18n::tr_fill(key, &[("name", &name)]);
-        crate::app::input::messages::post_relay_notice(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &text,
         );
+        crate::app::input::messages::post_relay_notice(&mut ctx, sounds, &text);
     }
 }
 
@@ -336,7 +322,6 @@ pub(crate) fn post_pause_changes(
 /// holds the match and names a silent player in its Wait_For_Players dialog
 /// (called from ProcessNetwork `0x0064800E`); the relay plays on without
 /// them, so the others read it.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn post_connection_changes(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -345,7 +330,7 @@ pub(crate) fn post_connection_changes(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -379,26 +364,22 @@ pub(crate) fn post_connection_changes(
         )
         .collect();
     for text in lines {
-        crate::app::input::messages::post_relay_notice(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &text,
         );
+        crate::app::input::messages::post_relay_notice(&mut ctx, sounds, &text);
     }
 }
 
 /// VERA: once this game reaches a pause that found it catching up, it tells
 /// everyone in chat, so whoever resumes knows the match can go on. A player
 /// leaving or already defeated keeps quiet.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn post_caught_up(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -426,17 +407,33 @@ pub(crate) fn post_caught_up(
         .is_some_and(|live| live.take_caught_up_in_pause(reached, frame) && !live.exit_requested());
     if caught_up && !defeated {
         let text = crate::i18n::tr("VERA:CaughtUp");
-        crate::app::input::chat::send_to_all(
+        let session_mode = match_state.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(session_mode);
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
             platform,
             renderer,
             diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+            frontend.chrome.screen(),
+            scroll_text,
+            match_state.match_presentation.sidebar_layout_spec(),
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            match_state.match_presentation.house_color_map(),
+            rules,
+            &mut match_state.messages,
+            settings,
+        );
+        crate::app::input::chat::send_to_all(
+            &mut ctx,
+            &mut match_state.session,
+            session_mode,
             strings,
             sounds,
-            settings,
             &text,
         );
     }
@@ -562,7 +559,11 @@ pub(crate) fn service_wait(
     if !match_state.sim_runtime.is_installed()
         || !match_state.session_mode().is_network()
         || match_state.live_network.is_none()
-        || super::network_failure::pending(&frontend.screen, match_state)
+        || super::network_failure::pending(
+            frontend.chrome.screen(),
+            match_state.control.frame_stopped(),
+            &match_state.sim_runtime,
+        )
     {
         match_state.network_wait.clear_wait();
         return WaitPass::Running;
@@ -607,7 +608,7 @@ pub(crate) fn service_wait(
     match_state.network_wait.observe_live_wait(info);
     if let Some((elapsed, opening)) = match_state.network_wait.dialog_due(now) {
         let list_rect =
-            connection_list_rect(platform, renderer, &frontend.screen, match_state, settings);
+            connection_list_rect(platform, renderer, frontend.chrome.screen(), match_state, settings);
         if opening {
             network_match::open_dialog(
                 &renderer.bit_font,
@@ -674,7 +675,14 @@ pub(crate) fn service_wait(
                     false
                 };
             if interrupted {
-                super::network_failure::show(platform, dialogs, match_state);
+                super::network_failure::show(
+                    platform,
+                    dialogs,
+                    &match_state.sim_runtime,
+                    &mut match_state.input,
+                    &mut match_state.match_presentation,
+                    &mut match_state.network_failure,
+                );
             }
             return WaitPass::Running;
         }

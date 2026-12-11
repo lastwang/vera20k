@@ -98,8 +98,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     let phase = super::start_phase(state.frontend.network_setup_protocol.as_ref());
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
         ),
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
@@ -132,8 +132,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     let result = match action {
         SetupAction::Start => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             start::request_start(
                 state.config.game_config(),
@@ -152,8 +152,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::Accept => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             accept(
                 &state.renderer,
@@ -179,13 +179,30 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     //5E09CD..5E0AC6 services the direct Type10 drain before
                     // leaving. The visit owner bounds VERA's larger FIFO;
                     // its completion resumes this ordinary Back transition.
-                    if let Err(error) = crate::app::lan_service::request_setup_back(
-                        &mut state.frontend,
-                        &state.shell_layout,
-                        &state.maps,
-                        &mut state.match_state,
+                    if let Err(error) = crate::app::lan_service::begin_setup_back(
+                        state.match_state.lan_service.as_mut(),
+                        &state.match_state.session,
                     ) {
                         log::error!("LAN setup departure failed: {error:#}");
+                    } else {
+                        // LAN host Back (BC WndProc 005DE520, original 5DE733..5DE742)
+                        // calls Snapshot 5ED400 before publishing result 2. Preserve
+                        // that same profile before VERA's asynchronous departure lock
+                        // makes teardown read-only.
+                        if state
+                            .frontend
+                            .network_setup_protocol
+                            .as_ref()
+                            .is_some_and(|protocol| protocol.editable())
+                        {
+                            super::remember_setup(
+                                &mut state.frontend,
+                                &state.shell_layout,
+                                &state.maps,
+                                &mut state.match_state,
+                            );
+                        }
+                        super::lock_lan_departure(&mut state.frontend.network_setup_protocol);
                     }
                 } else {
                     // WOL C2 Back's leave (0x7900B8) goes to the lobby's
@@ -241,8 +258,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::Toggle { control } => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             toggle(
                 &state.renderer,
@@ -260,8 +277,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::Trackbar { control, value } => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             trackbar(
                 &state.renderer,
@@ -280,8 +297,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::Select { control, value } => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             select(
                 state.config.game_config(),
@@ -301,8 +318,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::Join { control } => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             join(
                 &state.renderer,
@@ -320,8 +337,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::DropRow { row, group } => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             drop_row(
                 &state.renderer,
@@ -341,8 +358,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Chat(text) if dialog.wol() => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -364,8 +381,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Emote => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -387,8 +404,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::RosterPage { forward } => {
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -479,8 +496,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             let display = format!("[{name}] {}", String::from_utf16_lossy(&text));
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    state.frontend.chrome.shell_route(),
+                    state.frontend.chrome.screen(),
                 ),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
@@ -511,8 +528,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         log::warn!("network setup command refused: {error:#}");
         if let Some(key) = refusal_notice {
             let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
             );
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
@@ -748,7 +765,7 @@ fn trackbar(
             CREDITS => {
                 let credits = frontend
                     .skirmish_shell_state
-                    .trackbar_bounds
+                    .trackbar_bounds()
                     .credits_from_visual_position(value);
                 if options.starting_credits == credits {
                     return Ok(());
@@ -1411,7 +1428,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         (
             state
                 .frontend
-                .random_map_retention
+                .skirmish_aux.random_map_retention_mut()
                 .take_acceptance_for_loading(selected.as_deref()),
             None,
         )
@@ -1461,7 +1478,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
         } else if dialog.host {
             NetworkRoomReturn::LanHost
         } else {
-            crate::app::lan_service::admitted_host_room(&state.match_state)
+            crate::app::lan_service::admitted_host_room(state.match_state.lan_service.as_ref())
                 .map(|(host, game_id)| NetworkRoomReturn::LanGuest {
                     host,
                     game_id,
@@ -1516,13 +1533,21 @@ pub(crate) fn open_choose_map(
             .iter()
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
     });
-    App::open_choose_map_modal(
+    let setup_open = frontend
+        .network_setup_protocol
+        .as_ref()
+        .is_some_and(|p| !p.quick_match);
+    crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
-        frontend,
+        &frontend.chrome,
+        &mut frontend.skirmish_shell_state,
+        &mut frontend.multiplayer_shell_runtime,
         dialogs,
         maps,
-        match_state,
+        &match_state.session,
+        match_state.session_mode(),
+        setup_open,
         process_assets,
         strings,
         mode_id,
@@ -1602,7 +1627,7 @@ pub(crate) fn commit_map_selection(
             },
         );
     }
-    frontend.random_map_retention.select_map(&file);
+    frontend.skirmish_aux.random_map_retention_mut().select_map(&file);
     frontend
         .multiplayer_shell_runtime
         .set_preferred_game_mode(mode_id);

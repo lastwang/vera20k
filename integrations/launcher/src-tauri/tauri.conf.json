@@ -59,6 +59,23 @@
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English",
+          "SimpChinese",
+          "TradChinese",
+          "German",
+          "Spanish",
+          "PortugueseBR",
+          "Russian",
+          "Korean",
+          "Arabic",
+          "Vietnamese",
+          "Turkish",
+          "Swedish"
+        ]
       }
     }
   },

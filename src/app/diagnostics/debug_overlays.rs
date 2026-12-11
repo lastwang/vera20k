@@ -9,7 +9,7 @@
 
 use super::state::DebugOverlays;
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::world::PresentationMatch;
 use crate::app::presentation::instances::in_view;
 use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
@@ -51,7 +51,7 @@ fn cost_to_tint(cost: u8) -> [f32; 3] {
 /// Resolve which SpeedType the terrain cost overlay should display.
 ///
 /// Priority: manual override → first selected entity's locomotor → Track default.
-pub(crate) fn resolve_debug_speed_type(
+pub fn resolve_debug_speed_type(
     overlays: &DebugOverlays,
     sim_runtime: &SimHost,
 ) -> SpeedType {
@@ -61,23 +61,13 @@ pub(crate) fn resolve_debug_speed_type(
 /// The first selected entity's locomotor SpeedType, or Track: what the terrain
 /// cost overlay shows until a SpeedType is cycled to.
 pub(crate) fn selected_speed_type(sim_runtime: &SimHost) -> SpeedType {
-    sim_runtime
-        .home_runtime()
-        .map(|rt| &rt.simulation)
-        .and_then(|sim| {
-            sim.entities()
-                .values()
-                .find(|e| e.seldom.selection.is_selected())
-                .and_then(|e| e.locomotor.as_ref())
-                .map(|l| l.speed_type())
-        })
-        .unwrap_or(SpeedType::Track)
+    crate::app::match_runtime::tactical_queries::selected_speed_type(sim_runtime)
 }
 
 /// One cell's land row for `speed_type`, the whole-percent speed
 /// `Can_Enter_Cell` reads. A missing row shows as 0: gamemd's table for an
 /// unauthored land type is zero-filled.
-pub(crate) fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 {
+pub fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 {
     cell.speed_costs
         .cost_for_speed_type(speed_type)
         // Debug palette alone quantizes its label; gameplay keeps the bits.
@@ -92,7 +82,7 @@ pub(crate) fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 
 /// mover on the deck does not read it.
 pub(crate) fn build_terrain_cost_overlay_instances(
     overlays: &DebugOverlays,
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
@@ -128,8 +118,8 @@ pub(crate) fn build_terrain_cost_overlay_instances(
             speed_type,
             width,
             height,
-            match_state.input.camera_x,
-            match_state.input.camera_y,
+            match_state.input.camera_x(),
+            match_state.input.camera_y(),
             sw,
             sh,
             sample_costs,
@@ -137,8 +127,8 @@ pub(crate) fn build_terrain_cost_overlay_instances(
     });
 
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
 
     for ry in 0..height {
         for rx in 0..width {
@@ -175,15 +165,15 @@ pub(crate) fn build_terrain_cost_overlay_instances(
 /// Ground cells use white brightness proportional to z level.
 /// Bridge deck cells use blue tint to distinguish them from ground.
 pub(crate) fn build_heightmap_overlay_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
     let Some(terrain) = match_state.resolved_terrain() else {
         return Vec::new();
     };
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
 
     // Find max z for normalization.
@@ -248,13 +238,13 @@ pub(crate) fn build_heightmap_overlay_instances(
 /// Both use `iso_to_screen()` with the same height map. If they misalign,
 /// the outlines will visually separate — making coordinate bugs obvious.
 pub(crate) fn build_cell_grid_overlay_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(4096);
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
 
     /// Terrain cell grid: bright cyan outlines.
     const TERRAIN_TINT: [f32; 3] = [0.0, 0.9, 0.9];
@@ -264,7 +254,7 @@ pub(crate) fn build_cell_grid_overlay_instances(
     const GRID_DEPTH: f32 = 0.0003;
 
     // Terrain grid cells.
-    if let Some(grid) = &match_state.match_presentation.terrain_grid {
+    if let Some(grid) = match_state.match_presentation.map_view().terrain_grid() {
         for cell in &grid.cells {
             if !in_view(
                 cell.screen_x,
@@ -294,7 +284,7 @@ pub(crate) fn build_cell_grid_overlay_instances(
 
     // Overlay cells — re-compute iso_to_screen for each overlay entry so the
     // diamond outline uses the exact same formula as overlay rendering.
-    for entry in match_state.match_presentation.overlays.iter() {
+    for entry in match_state.match_presentation.map_view().overlays().iter() {
         let z: u8 = match_state
             .resolved_terrain()
             .and_then(|terrain| terrain.cell(entry.rx, entry.ry))
@@ -325,7 +315,7 @@ pub(crate) fn build_cell_grid_overlay_instances(
 /// - Magenta: next step (immediate target)
 /// - Yellow: final goal
 pub(crate) fn build_path_overlay_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
@@ -336,8 +326,8 @@ pub(crate) fn build_path_overlay_instances(
     else {
         return Vec::new();
     };
-    let cam_x: f32 = match_state.input.camera_x;
-    let cam_y: f32 = match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(128);
 
     /// Path step color: bright cyan.
@@ -650,7 +640,7 @@ fn foot_path_label_text(steps: &[usize]) -> String {
 ///
 /// Rebuilt every frame, so the line shortens behind the unit as it walks.
 pub(crate) fn build_foot_path_overlay_instances(
-    match_state: &MatchState,
+    match_state: PresentationMatch<'_>,
     bit_font: &crate::render::bit_font::BitFont,
     sw: f32,
     sh: f32,
@@ -660,8 +650,8 @@ pub(crate) fn build_foot_path_overlay_instances(
     let mut text: Vec<SpriteInstance> = Vec::with_capacity(128);
     let mut labels: Vec<FootPathLabel> = Vec::new();
     let view = FootPathView {
-        cam_x: match_state.input.camera_x,
-        cam_y: match_state.input.camera_y,
+        cam_x: match_state.input.camera_x(),
+        cam_y: match_state.input.camera_y(),
         sw,
         sh,
     };
@@ -770,7 +760,7 @@ pub(crate) fn build_foot_path_overlay_instances(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
 
