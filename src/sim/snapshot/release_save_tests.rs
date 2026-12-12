@@ -107,6 +107,10 @@ released_saves! {
     phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
     phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
     phobos_timer_blink_color: "phobos-timer-blink-color", 0xC63F_75CC, Skirmish;
+    phobos_keep_target_on_move: "phobos-keep-target-on-move", 0xEE93_CC71, Skirmish;
+    phobos_prone_speed_land_only: "phobos-prone-speed-land-only", 0xEF9A_0D92, Skirmish;
+    phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
+    phobos_prone_speed_and_keep_target: "phobos-prone-speed-and-keep-target", 0xA77B_E06C, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -209,7 +213,7 @@ fn prepare(
     main: &MainRng,
 ) -> PreparedPlayerSave {
     let bytes = repository.read(path).unwrap();
-    assets
+    let mut prepared = assets
         .prepare_saved_load(|assets| {
             StagedPlayerSave::load(&bytes, SimDrivers::NONE)?.prepare_world(
                 None,
@@ -219,7 +223,11 @@ fn prepare(
                 assets,
             )
         })
-        .unwrap_or_else(|error| panic!("restoring {}: {error}", path.display()))
+        .unwrap_or_else(|error| panic!("restoring {}: {error}", path.display()));
+    // `vera20k-sim-snapshot` sits below `vera20k-sim-commander` and exercises
+    // driverless restore (`SimDrivers::NONE`), so commanders run idle here.
+    prepared.simulation.run_commanders_idle_for_test();
+    prepared
 }
 
 fn fixture_owner() -> NativeRulesProcessOwner {

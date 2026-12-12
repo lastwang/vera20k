@@ -1067,10 +1067,7 @@ fn compute_walk(
         .then(|| view.interner.object_type(entity.type_ref(), view.rules))
         .flatten();
     let prone_crawls = prone_type.map(|obj| obj.crawls);
-    #[cfg(feature = "phobos")]
-    let prone_multiplier = prone_type.map(|obj| view.rules.prone_speed_for(obj));
-    #[cfg(not(feature = "phobos"))]
-    let prone_multiplier = None;
+    let prone_multiplier = prone_type.and_then(|obj| view.rules.prone_speed_for(obj));
     let object = view.interner.object_type(entity.type_ref(), view.rules);
     let adjusted_speed = super::foot_speed::adjusted_speed(
         entity,
@@ -1997,7 +1994,7 @@ fn step_track_same_cell(
 
     call.store_residual(&mut progress);
     let current = super::ground_pose::position_world_coord(&pos);
-    if let Some(step) = progress.residual_step(family, current, head) {
+    if let Some(step) = super::track_process::residual_step(&progress, family, current, head) {
         let matches = |left: DriveCoord, right: DriveCoord| {
             if let Some(terrain) = view.resolved_terrain {
                 terrain.native_cell_identity(((left.x / 256) as i16, (left.y / 256) as i16))
