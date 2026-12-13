@@ -1252,8 +1252,9 @@ impl HouseState {
         self.harvester_no_ore = true;
     }
 
-    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
-    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    /// VERA improvement: the rescan of a computer that takes the no-ore
+    /// fixes found ore in reach again (`miner::no_ore_rescan`). The original
+    /// game never clears the latch.
     pub(crate) fn clear_harvester_no_ore(&mut self) {
         self.harvester_no_ore = false;
     }
@@ -1442,6 +1443,19 @@ impl HouseState {
     /// The house's base plan, whose order VERA AI's commander changes.
     pub(crate) fn base_plan_mut(&mut self) -> &mut crate::sim::base_plan::BasePlanState {
         &mut self.base_plan
+    }
+
+    /// VERA: keep only queued AI buildings whose base-plan node is still open.
+    /// The tail stores type indices, so a plan edit, a filled node or a removed
+    /// node can leave a type the factory would build without a plan node.
+    pub(crate) fn prune_ai_building_queue(&mut self) {
+        let base_plan = &self.base_plan;
+        self.ai_production.retain_queued_buildings(|type_index| {
+            base_plan
+                .nodes()
+                .iter()
+                .any(|node| !node.filled && node.type_or_control == type_index)
+        });
     }
 
     pub(crate) fn base_reservation_mut(&mut self) -> &mut BaseReservationState {

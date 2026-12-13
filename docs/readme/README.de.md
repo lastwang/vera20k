@@ -25,9 +25,14 @@ das Projekt entwickelt.
 ## Herunterladen und spielen
 
 1. Installiere Red Alert 2: Yuri's Revenge über Steam oder die EA app.
-2. Lade VERA20K für dein System von der [Release-Seite](https://github.com/YuriPlanet/vera20k/releases) herunter.
-3. Öffne die heruntergeladene Datei. Sie findet dein Spiel und richtet VERA20K in einem eigenen
-   Ordner ein.
+2. Lade VERA20K für dein System von der [Release-Seite](https://github.com/YuriPlanet/vera20k/releases/latest) herunter.
+3. Öffne die heruntergeladene Datei und folge den Anweisungen.
+
+**Auf einem Mac** brauchst du den gesamten Spielordner von Yuri’s Revenge aus deiner
+Windows-Installation. Kopiere ihn auf den Mac. Wähle die DMG-Datei mit der Endung
+`macos-arm64.dmg` für Apple-Chips oder `macos-x64.dmg` für Intel-Prozessoren.
+Ziehe VERA20K in den Ordner „Programme“ und öffne es. Wähle auf Nachfrage den
+Ordner aus, der sowohl `ra2md.mix` als auch `ra2.mix` enthält.
 
 Kommst du nicht weiter? Schau auf der [Hilfeseite](https://vera20k.org/de/help) nach.
 
@@ -95,7 +100,7 @@ git clone https://github.com/YuriPlanet/vera20k.git
 cd vera20k
 cp VERA.INI.example VERA.INI
 # Bearbeite VERA.INI und setze GameDir auf deinen Spielordner, bevor du das Spiel startest:
-cargo run --release --bin vera20k
+cargo run --locked --profile fast --bin vera20k
 ```
 
 Das Spiel sollte jetzt starten. Viel Spaß beim Entwickeln und Testen!

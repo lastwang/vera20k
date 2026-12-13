@@ -16,7 +16,10 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
-use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
+use super::{
+    AbilityFlags, AircraftEdgeMode, BarrelVoxelOffsets, BuildCategory,
+    BuildingHiddenOccupancyProfile,
+};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
@@ -369,6 +372,46 @@ impl ObjectType {
             } else {
                 None
             },
+            occupy_rof_multiplier: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("OccupyROFMultiplier", None)
+                        .map(|value| value as f32)
+                })
+            } else {
+                None
+            },
+            bunker_rof_multiplier: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("BunkerROFMultMultiplier", None)
+                        .map(|value| value as f32)
+                })
+            } else {
+                None
+            },
+            bunker_walls_up_sound: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        None,
+                        section,
+                        "BunkerWallsUpSound",
+                    )
+                })
+            } else {
+                None
+            },
+            bunker_walls_down_sound: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        None,
+                        section,
+                        "BunkerWallsDownSound",
+                    )
+                })
+            } else {
+                None
+            },
             open_topped_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
                 section
                     .read_phobos_nullable_double("OpenTopped.DamageMultiplier", None)
@@ -474,6 +517,25 @@ impl ObjectType {
             slowdown_distance: section.read_int("SlowdownDistance", 500),
             flight_level: section.read_int("FlightLevel", -1),
             is_dropship: section.read_bool("IsDropship", false),
+            // Phobos holds this in `AircraftTypeExt` (`Ext/AircraftType/Body.cpp:41`),
+            // so only an `[AircraftTypes]` section carries it; `<default>` and
+            // `none` clear it like the nullable Phobos read.
+            landing_anim: if category == ObjectCategory::Aircraft {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_with("LandingAnim", None, |raw| Some(raw.to_owned()))
+                })
+            } else {
+                None
+            },
+            // Phobos `TechnoTypeExt::CrashSpin.Multiplier` (`Valueable<float>`,
+            // constructor 1.0, `Ext/TechnoType/Body.cpp:1072`): no upper clamp.
+            // A building has no crash consumer, so it keeps retail 1.0.
+            crash_spin_multiplier: if category == ObjectCategory::Building {
+                1.0
+            } else {
+                phobos_read(|| section.read_float("CrashSpin.Multiplier", 1.0))
+            },
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
             prone_speed: if category == ObjectCategory::Infantry {
@@ -501,6 +563,16 @@ impl ObjectType {
                     None
                 }
             }),
+            // Phobos AircraftTypeExt::IsALoaner, read only for a true
+            // AircraftType. `None` keeps Aircraft UnLimbo's stock
+            // Selectable/Landable/camera decision.
+            phobos_is_a_loaner: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("IsALoaner", None)
+                } else {
+                    None
+                }
+            }),
             // Phobos `AircraftExt::PlaceReinforcementAircraft` reads both
             // through AircraftTypeExt; neither key exists on another class.
             spawn_distance_from_target: phobos_read(|| {
@@ -513,6 +585,28 @@ impl ObjectType {
             spawn_height: phobos_read(|| {
                 if category == ObjectCategory::Aircraft {
                     section.read_phobos_nullable_int("SpawnHeight", None)
+                } else {
+                    None
+                }
+            }),
+            spawn_from_edge: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_with(
+                        "SpawnFromEdge",
+                        None,
+                        AircraftEdgeMode::parse,
+                    )
+                } else {
+                    None
+                }
+            }),
+            retreat_to_edge: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_with(
+                        "RetreatToEdge",
+                        None,
+                        AircraftEdgeMode::parse,
+                    )
                 } else {
                     None
                 }
@@ -655,6 +749,22 @@ impl ObjectType {
             } else {
                 None
             },
+            // Phobos `BuildingTypeExt::SellBuildupLength`: a non-nullable
+            // Valueable<int> with constructor default 23, read from rulesmd.ini.
+            phobos_sell_buildup_length: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .is_present("SellBuildupLength")
+                        .then(|| section.read_int("SellBuildupLength", 23))
+                })
+            } else {
+                None
+            },
+            phobos_considered_vehicle: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("ConsideredVehicle", None))
+            } else {
+                None
+            },
             phobos_parasite_allow_water_exit: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("Parasite.AllowWaterExit", None)
             }),
@@ -721,6 +831,10 @@ impl ObjectType {
             create_sound: None,
             secret_lab: Default::default(),
             damage_sound: None,
+            // Phobos `BuildingTypeExt::DisableDamageSound`
+            // (`Ext/BuildingType/Body.cpp:245`), a BuildingType-only key.
+            disable_damage_sound: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("DisableDamageSound", false)),
             promotion_sounds: [None, None],
             vehicle_thief_sounds: [None, None],
             move_sound: Vec::new(),
@@ -917,6 +1031,22 @@ impl ObjectType {
             }),
             ai_paradrop_mission: phobos_read(|| {
                 section.read_phobos_nullable_mission("AIParadropMission", None)
+            }),
+            // Phobos keeps these in AircraftTypeExt too, so only an aircraft
+            // type's own section carries them.
+            paradrop_delay: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_int("ParadropDelay", None)
+                } else {
+                    None
+                }
+            }),
+            paradrop_end_delay: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_int("ParadropEndDelay", None)
+                } else {
+                    None
+                }
             }),
             nuke_silo: section.read_bool("NukeSilo", false),
             charged_anim_time: section.read_float("ChargedAnimTime", 999.0),
@@ -1414,6 +1544,14 @@ impl ObjectType {
             exit_coord: section
                 .read_coord3_value("ExitCoord")
                 .map(|[x, y, z]| (x, y, z)),
+            // Phobos `BuildingTypeExt::BarracksExitCell` (`Body.cpp:713`), a
+            // `Nullable<Point2D>` read only from a building section. `<default>`
+            // and `none` clear it; a two-token read sets the cell offset.
+            phobos_barracks_exit_cell: phobos_read(|| {
+                (category == ObjectCategory::Building)
+                    .then(|| section.read_phobos_nullable_int_pair("BarracksExitCell", None))
+                    .flatten()
+            }),
 
             // Cursor / interaction capability flags. An InfantryType's
             // Engineer, C4, Infiltrate and Agent start at the constructor's
@@ -1515,6 +1653,53 @@ impl ObjectType {
             unit_absorb: section.read_bool("UnitAbsorb", false),
             infantry_absorb: section.read_bool("InfantryAbsorb", false),
             grinding: section.read_bool("Grinding", false),
+            grinding_allow_allies: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("Grinding.AllowAllies", false)),
+            grinding_allow_owner: category != ObjectCategory::Building
+                || phobos_read(|| section.read_bool("Grinding.AllowOwner", true)),
+            grinding_allow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("Grinding.AllowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            grinding_disallow_types: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("Grinding.DisallowTypes", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            grinding_play_die_sound: category != ObjectCategory::Building
+                || phobos_read(|| section.read_bool("Grinding.PlayDieSound", true)),
+            grinding_sound: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    let sound = section.read_string("Grinding.Sound", "", 0x100);
+                    (!sound.trim().is_empty()).then_some(sound)
+                })
+            } else {
+                None
+            },
+            grinding_weapon: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    let weapon = section.read_string("Grinding.Weapon", "", 0x100);
+                    (!weapon.trim().is_empty()).then_some(weapon)
+                })
+            } else {
+                None
+            },
+            grinding_weapon_required_credits: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_int("Grinding.Weapon.RequiredCredits", 0))
+            } else {
+                0
+            },
             hospital,
             bunkerable: section.read_bool("Bunkerable", category == ObjectCategory::Vehicle),
             // Constructor values: the ordered Rules processor owns the
@@ -1575,6 +1760,20 @@ impl ObjectType {
             produce_cash_amount: section.read_int("ProduceCashAmount", 0),
             produce_cash_delay: section.read_int("ProduceCashDelay", 0),
             overpowerable: section.read_bool("Overpowerable", false),
+            overpower_keep_online: if category == ObjectCategory::Building {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_int("Overpower.KeepOnline", 2)
+                })
+            } else {
+                2
+            },
+            overpower_charge_weapon: if category == ObjectCategory::Building {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_int("Overpower.ChargeWeapon", 1)
+                })
+            } else {
+                1
+            },
             attack_friendlies: section.read_bool("AttackFriendlies", false),
             attack_cursor_on_friendlies: section.read_bool("AttackCursorOnFriendlies", false),
             sabotage_cursor: section.read_bool("SabotageCursor", false),
@@ -1800,9 +1999,13 @@ impl ObjectType {
             power_plant_enhancer_max_count: phobos_read(|| {
                 section.read_phobos_int("PowerPlantEnhancer.MaxCount", -1)
             }),
-            power_plant_damage_factor: phobos_read(|| {
-                section.read_phobos_double("PowerPlant.DamageFactor", 1.0)
-            }),
+            power_plant_damage_factor: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_double("PowerPlant.DamageFactor", 1.0))
+            } else {
+                // `BuildingTypeExt` owns this key; a same-named key on another
+                // TechnoType is ignored and does not turn Phobos on.
+                1.0
+            },
         }
     }
 }
