@@ -175,11 +175,14 @@ pub struct RetailOptionsProfile {
     /// `[VERA] YROriginalStyle=`: whether the startup splash, the menu movie,
     /// the offline Skirmish background and the LAN/WOL lobby backgrounds use
     /// Yuri's Revenge's art. Off by default, so new profiles show Red Alert
-    /// 2's. It also leaves VERA's appended RA2 songs out of the Yuri's Revenge
-    /// playlist (`ThemeRuntime::set_edition_songs_only`). Only those surfaces
-    /// read it; see
+    /// 2's. Only those surfaces read it; see
     /// [`LauncherCheckboxId::YrOriginalStyle`](crate::ui::main_menu_dialogs::options::LauncherCheckboxId::YrOriginalStyle).
     yr_original_style: bool,
+    /// `[VERA] MixEditionPlaylists=`: whether the music plays both editions'
+    /// songs, Red Alert 2's and Yuri's Revenge's, in either edition. Off by
+    /// default, so each edition plays only its own, as the original games do
+    /// (`ThemeRuntime::set_edition_songs_only`).
+    mix_edition_playlists: bool,
     /// `[VERA] SkipIntro=`: start straight at the main menu, without the logo
     /// movie, the splash and the first-run intro that `Init_Game` plays before
     /// it. Off by default, so new profiles start like gamemd. A profile from
@@ -535,6 +538,10 @@ pub struct RetailOptionsProfile {
     /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
     /// building. Client presentation only.
     build_perimeter: bool,
+    /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
+    /// under it and a pop-up when it gains one. Client presentation only.
+    /// Default on.
+    upgrade_symbols: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -594,6 +601,7 @@ impl Default for RetailOptionsProfile {
             sidebar: crate::ui::main_menu_dialogs::options::SidebarSize::Normal,
             sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns::Two,
             yr_original_style: false,
+            mix_edition_playlists: false,
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
@@ -671,6 +679,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
             build_perimeter: true,
+            upgrade_symbols: true,
         }
     }
 }
@@ -688,7 +697,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 76 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 78 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -818,6 +827,12 @@ impl RetailOptionsProfile {
         self.yr_original_style && !crate::util::ra2_launch::enabled()
     }
 
+    /// Whether the music mixes both editions' songs (`[VERA]
+    /// MixEditionPlaylists=`); off, each edition plays only its own.
+    pub fn mixes_edition_playlists(&self) -> bool {
+        self.mix_edition_playlists
+    }
+
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
     /// clamped f32. Reuse the INI reader's normalization so live setters retain
     /// negative and unordered inputs instead of copying the output clamp.
@@ -928,6 +943,8 @@ impl RetailOptionsProfile {
                     vera.read_int("SidebarColumns", self.sidebar_columns.ini_value()),
                 );
             self.yr_original_style = vera.read_bool("YROriginalStyle", self.yr_original_style);
+            self.mix_edition_playlists =
+                vera.read_bool("MixEditionPlaylists", self.mix_edition_playlists);
             // `SkipStartupLogo=` named this switch while it skipped only the
             // logo; the writer drops it.
             let legacy_skip = vera.read_bool("SkipStartupLogo", self.skip_intro);
@@ -1045,6 +1062,7 @@ impl RetailOptionsProfile {
             // The retired Always value and unknown values read as off.
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
+            self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1201,6 +1219,10 @@ impl RetailOptionsProfile {
                 (
                     "YROriginalStyle",
                     format_bool(self.yr_original_style).to_string(),
+                ),
+                (
+                    "MixEditionPlaylists",
+                    format_bool(self.mix_edition_playlists).to_string(),
                 ),
                 ("SkipIntro", format_bool(self.skip_intro).to_string()),
                 ("ShiftQueue", format_bool(self.shift_queue).to_string()),
@@ -1361,6 +1383,10 @@ impl RetailOptionsProfile {
                 (
                     "BuildPerimeter",
                     i32::from(self.build_perimeter).to_string(),
+                ),
+                (
+                    "UpgradeSymbols",
+                    format_bool(self.upgrade_symbols).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1925,6 +1951,11 @@ impl RetailOptionsProfile {
         self.experimental_master && self.build_perimeter
     }
 
+    /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
+    pub fn upgrade_symbols(&self) -> bool {
+        self.upgrade_symbols
+    }
+
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
     pub fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
@@ -1996,6 +2027,7 @@ macro_rules! stored_box {
             C::ShowHidden => $($borrow)+ $profile.show_hidden,
             C::OriginalShape => $($borrow)+ $profile.original_shape,
             C::YrOriginalStyle => $($borrow)+ $profile.yr_original_style,
+            C::MixEditionPlaylists => $($borrow)+ $profile.mix_edition_playlists,
             C::ShiftQueue => $($borrow)+ $profile.shift_queue,
             C::AutoRepair => $($borrow)+ $profile.auto_repair,
             #[cfg(target_os = "android")]
@@ -2774,6 +2806,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(load.retained_profile.original_shape);
         assert_eq!(load.retained_profile.sidebar, SidebarSize::Large);
         assert!(!load.retained_profile.yr_original_style);
+        assert!(!load.retained_profile.mix_edition_playlists);
         assert!(!load.retained_profile.skip_intro);
         assert!(load.retained_profile.shift_queue);
         assert!(load.retained_profile.solo_skirmish);
@@ -2800,6 +2833,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             yr_original_style: true,
             skip_intro: true,
             show_string_keys: true,
+            mix_edition_playlists: true,
             shift_queue: true,
             shift_queue_count: 7,
             solo_skirmish: true,
@@ -2810,7 +2844,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .unwrap();
         assert!(
             output.contains(
-                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
+                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
             ),
             "{output}"
         );
@@ -2824,6 +2858,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             SidebarColumns::Four
         );
         assert!(reread.retained_profile.yr_original_style);
+        assert!(reread.retained_profile.mix_edition_playlists);
         assert!(reread.retained_profile.skip_intro);
         assert!(reread.retained_profile.show_string_keys);
         assert!(reread.retained_profile.shift_queue);
@@ -3775,5 +3810,15 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 on
             );
         }
+    }
+
+    #[test]
+    fn upgrade_symbols_default_on_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(read(b"").upgrade_symbols());
+        assert!(!read(b"[VERA]\nUpgradeSymbols=no\n").upgrade_symbols());
+        let profile = read(b"[VERA]\nUpgradeSymbols=no\n");
+        assert!(!read(&profile.transform_settings(b"")).upgrade_symbols());
     }
 }
