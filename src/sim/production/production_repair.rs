@@ -478,7 +478,7 @@ pub fn repair_remaining(
 /// `BuildingClass::UpdateRepairAndPower @ 0x00450630`, in the building's
 /// LogicVector visit. A building of an owner whose CurrentIQ (`+0x24C`)
 /// reaches `[IQ] RepairSell=`, on neither Construction nor Selling
-/// ([`GameEntity::constructing_or_selling`]), that the house can repair
+/// (`MissionCom::is_constructing_or_selling`), that the house can repair
 /// ([`can_repair_building`]) takes the computer's low-credit sale while the
 /// owner's available money is below `[AI] CreditReserve=` (`0x00450781`),
 /// else the computer's auto-repair start (`0x004506B2`). Every building then
@@ -831,7 +831,7 @@ pub(crate) fn repair_step(
             && !rules.ares_repair_stop_on_insufficient_funds()
             && houses
                 .get(&owner)
-                .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
+                .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
         if !keeps_repairing && let Some(entity) = substrate.entities.get_mut(id) {
             entity.building.repairing.stop();
         }

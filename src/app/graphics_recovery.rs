@@ -225,12 +225,8 @@ impl App {
         }
         // What outlives the old device: the radar's alerts and its housing.
         let radar = state.match_state.match_presentation.radar();
-        let radar_events = radar
-            .minimap()
-            .map(|minimap| minimap.saved_radar_events());
-        let radar_housing = radar
-            .radar_anim()
-            .map(|radar| radar.saved_housing());
+        let radar_events = radar.minimap().map(|minimap| minimap.saved_radar_events());
+        let radar_housing = radar.radar_anim().map(|radar| radar.saved_housing());
         Self::drop_device_art(state);
 
         let parts = crate::app::renderer_state::RendererParts::new(&gpu)?;
@@ -345,6 +341,7 @@ impl App {
         frontend.scores.set_score_art(None);
         frontend.scores.set_campaign_score_art(None);
         state.match_state.match_presentation.drop_device_art();
+        state.match_state.observer_stats.drop_device_art();
         if let Some(modules) = state.match_state.ui_modules.as_mut() {
             modules.forget_art();
         }
@@ -500,6 +497,7 @@ impl App {
             theater.extension,
             &theater_name,
             rules,
+            presentation.house_color_map(),
             Some(&theater.iso_palette),
             Some(&theater.unit_palette),
             Some(&theater.tiberium_palette),

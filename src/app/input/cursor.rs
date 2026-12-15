@@ -890,6 +890,23 @@ pub fn terrain_object_feedback(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<CursorFeedbackKind> {
+    // Phobos `TechnoClass_WhatAction_PassableTerrain` (0x7002E9): a
+    // controllable current-player Techno over a passable Terrain object
+    // answers Move unless this is a force-fire query. The stock attack
+    // action and Infantry weapon answers never run before that.
+    if !forced
+        && let Some(rules) = rules
+        && rules.phobos()
+        && let Some(terrain) = sim.terrain_objects().get(terrain_id)
+        && let Some(ty) =
+            rules.terrain_object_type_case_insensitive(sim.interner().resolve(terrain.type_ref()))
+        && ty.is_passable(
+            rules.general.tibtree_is_passable,
+            rules.general.terrain_is_passable,
+        )
+    {
+        return Some(CursorFeedbackKind::Move);
+    }
     let target = combat::TargetKind::Entity(terrain_id);
     let action = super::context_order::attack_action(
         sim,
@@ -1239,7 +1256,7 @@ pub(super) fn capability_cursor_for_hover(
     if selected == [hover.stable_id]
         && let (Some(rules), Some(entity), Some(viewer)) = (rules, hovered_entity, viewer)
         && super::transport_orders::can_order_self(&control, entity, viewer)
-        && !entity.berserk.is_active()
+        && !entity.berserk().is_active()
         && !sim.entities().is_warped_out(hover.stable_id)
     {
         if super::context_order::self_click_command(
@@ -1989,7 +2006,7 @@ pub fn select_best_for_action(
             [centre(cx), centre(cy), 0]
         }
         ActionDistanceTarget::Object(id) => {
-            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
                 sim.entities(),
@@ -2010,7 +2027,7 @@ pub fn select_best_for_action(
             continue;
         };
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
-        let priority = if entity.berserk.is_active() {
+        let priority = if entity.berserk().is_active() {
             0
         } else if sim
             .entities()
@@ -3076,7 +3093,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(best(&sim), Some(tank));
         sim.entity_mut_for_test(tank)
             .unwrap()
-            .berserk
+            .berserk_mut()
             .set_active_for_test(true);
         assert_eq!(best(&sim), Some(truck));
     }

@@ -37,7 +37,7 @@ content as work lands; do not append a diary.
 | INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `crates/wasm-ext/abi/src/event_kinds.rs` |
 | Property writes (`Health`, `Owner`, `Rank`, `Mission`, `Ammo`, `Online`) | `src/sim/ext_modules/writes.rs` |
 | Object, type and global property reads beyond the basics; viewpoint reads (`read_in`) | `src/sim/ext_modules/props.rs` |
-| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_state/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
+| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0), and attached micro routines (`AttachRoutine` 1043 / `DetachRoutine` 1044, 0.6.5) | `src/sim/ext_state/held.rs`, `src/sim/ext_state/routines.rs`; read in `production::can_build`, `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer), and stepped in `Simulation::step_ext_module_routines`; tests `ext_modules_production_tests.rs`, `src/sim/ext_modules/routine_tests.rs`, `routines::tests` |
 | Live production rules (RFC 8, 0.3.0): `[General] BuildSpeed=` and `BuildTimeMultiplier=` written by `rules_set` during a match | `src/sim/production/live_rules.rs`, held in `ProductionState`, read by `time_to_build_inputs` and `type_build_time`; the write is the module host's `rules_set` in `src/sim/ext_modules/mod.rs` |
 | INI registration (RFC 0001 section 6h): registered names, event IDs, string table | `src/sim/ext_state/ini_names.rs`; start records `ini_start.rs`; `RaiseEvent` in `actions.rs`; `Event=Wasm:`, `Wasm:name(target,text)` in `ini_triggers.rs`; tests `ext_modules_ini_register_tests.rs`, demo smoke `ini_demo_mods_reach_their_marks` |
 | Modder guide | `docs/en/wasm-modules/guide.md` (Chinese: `docs/zh-CN/wasm-modules/guide.md`) |
@@ -185,7 +185,21 @@ module (merge timers into one function).
   runs: `Guard` with a cell is the area-guard click, `Harvest` the harvest click,
   `Enter` the entry click's MEGAMISSION (Eaten at a Grinder), `SuspendProduction`
   SUSPEND for the type's production category, `TakeProduct` the mobile PLACE of the
-  factory kind (Infantry, Vehicle, Naval, Aircraft). A module order is its house's own
+  factory kind (Infantry, Vehicle, Naval, Aircraft). `PlanWaypoint`, `PlanConnect` and
+  `PlanCommit` (RFC 0.6.2) are the house's player's Planning Mode records, built in
+  `sim::world::planning::encode_house_planning_record` with the house's own command
+  source and run by the PlanMgr receiver: a waypoint is the MEGAMISSION of the command in
+  `value` with planning flag 1 and the target as NavComAux, one per unit; a connect is
+  the 0x2A click on a planned waypoint (a loop on the unit's own path), gated at
+  execution by 63AC70 and widened by 0x0063AD50 (`Simulation::house_connect_group`);
+  a commit the 0x2B of leaving Planning Mode. `order` also asks Planning Mode's press
+  checks over the house's listed units (no building, no Aircraft without
+  `ExtendedAircraftMissions`) and, for a waypoint, the homogeneous selection and the
+  planner's capacity. They answer `Unsupported` under custom control grants, for a
+  shared house with no source of its own, and from `client_send_order`. With modules
+  loaded, Execute_DoList also runs a computer house's plan dispatches (planning flag 2,
+  generated on every machine and never received; `DoListHost::admits_ineligible`),
+  which natively only player houses get. A module order is its house's own
   sender (`CommandSender::HouseOrder`): custom control grants do not refuse its
   house-wide commands, and its `QueueProduction` asks the prerequisites the house's
   player would be asked (`production::buildable_by_player`).
@@ -735,7 +749,7 @@ map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
 - Sandbox: `crates/wasm-ext/abi/src/client.rs` (`ClientHost`, `ClientEvent`, records, kinds),
   `client_module.rs` (`ClientModule`: load checks, `client_init`, `client_on_start`,
   `client_on_events` batches in the delivery area, `client_on_render(dt, alpha)`),
-  `client_host.rs` (the 20 imports; the reads both worlds share go through
+  `client_host.rs` (the client imports; the reads both worlds share go through
   `host.rs` `Reads`). One budget per render frame, 500,000 operations for the mod's
   `ui.wasm` and 100,000 for a map's by default (`[VeraWasm] UIBudget`, `MapUIBudget`,
   read with the simulation's budgets in `WasmPolicy`), and 1,024 events per render
@@ -800,6 +814,25 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
   Phobos shield and AttachEffect tints and adds its intensity, the same for every
   viewer. Tests `ext_modules_control_tests.rs`
   (`tint_modifiers_compose_into_the_module_tint`) and `lighting_tint_tests.rs`.
+- `AttachRoutine` (1043) and `DetachRoutine` (1044, preview, code only, 0.6.5):
+  `ext_state/routines.rs` and `ActionHeld::routines` (`ext_state/held.rs`) hold
+  deterministic per-unit micro routines (`RoutineKind`: `Retreat`, `Kite`,
+  `SpyApproach`, `AirSplit`), saved in player snapshots and included in the state
+  hash and multiplayer checksum (skipping empty routine maps so hashes and
+  checksums stay identical even with other held state present). Each module origin
+  (`Mod`, `Map`, or each `Bot(seat)`) has an isolated 512-routine quota and cannot
+  overwrite or detach another origin's routine. `Simulation::step_ext_module_routines`
+  runs once per frame in the module phase with reusable 8×8-cell flat CSR
+  `ThreatGrid` scratch buffers, ring-by-ring early-exit search, per-frame
+  sight/cloak/disguise caching (`DetectDisguise=` respected), native weapon
+  selection (`AA`/`AG`/warhead `Verses`/`MinimumRange`/`Range=-2`), passable
+  retreat cells, neutral `Capturable=` support on `SpyApproach` with active armed
+  evasion, multi-aircraft `AirSplit` target spreading with ammo/docking awareness,
+  and duplicate-order deduplication. Emits house orders via `apply_routine_command`
+  (`Commanded` with `id` 2 `SimModule`) and detaches on completion/fallback, owner
+  change, defeat, switch to human/player control, death/limbo, stall/avoid caps, 4
+  refusals, or module retirement. Tests in `routines::tests` and
+  `src/sim/ext_modules/routine_tests.rs`.
 - `AttachAnim` with `value2` and `DetachAnim` (1046, preview): `ext_state/held.rs`
   keeps each looping animation (`hold_loops`) with its object, origin and end frame;
   the module phase keeps exactly the wanted ones alive (`maintain_ext_module_anims`):
@@ -881,6 +914,17 @@ each other while people watch.
   `production::abandon_uncommanded_house_queues`): the VERA AI commander delivers only
   what it ordered (`PendingObject::commander_order`) and would wait behind them. Its stop
   reason and its shown log lines name its file and seat.
+- A bot's house plays by the player's economy and combat rules (RFC 0.6.1, `RulePolicy::
+  bot_seat_player_economy`): `HouseState::bot_seat`, derived from the claims
+  (`Houses::mark_bot_seats` in `sync_module_seats`, so a load re-derives it), turns off
+  `AIVirtualPurifiers=` (`effective_purifier_count`), the `MultiplayerAICM=` grant
+  (`apply_skirmish_ai_opening_credits`), the `CompEasyBonus=` step and the computer's
+  difficulty row (`populate_launch_houses`, `play_player_difficulty_row`), the full sale
+  refund (`type_refund`), the Ares cash deposit and the trainer's computer-income percent,
+  and aligns capture-keep, disguise detection, build limits, unit crates, Ares repair, and
+  `Prop::Money` (`available_money()` including stored ore) with player rules.
+  Earlier saves and replays keep the flag off and the computer's economy; a match without
+  bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
@@ -894,9 +938,78 @@ each other while people watch.
   report per seat: stop, operations, domains and help to its own house); `tools/spawn` `BOTS=`.
 - Tests: `ext_modules_bot_tests.rs` (two bots seated on the retail Battle, refusals,
   save/load, a trapped bot; the native AI taking over stopped bots on Normal, Brutal and
-  VERA AI seats), `house_bots_seat_a_bot_with_its_digest`
+  VERA AI seats; the player's economy on Normal and Brutal bot seats beside native
+  computers, after a load and for an earlier launch), `bot_seats_take_the_players_*` and
+  `bot_seats_keep_the_players_*` (`scenario_vera_ai_retail_tests.rs`), `house_bots_seat_a_bot_with_its_digest`
   (`spawn_ini_tests.rs`), the probe key list. Docs: RFC 6j, the
   [bot tutorial](bot-tutorial.md), the SDK references' Bots sections, `spawn.md`.
+
+## Done (budget introspection, RFC 0.6.3)
+
+- `budget_left` (`vera:sim@1.0`, import 25) and `client_budget_left` (`vera:client@1.0`,
+  import 22): `crates/wasm-ext/abi/src/{lib,client}.rs`, `crates/wasm-ext/src/{host,client_host}.rs`.
+  Both charge `HOST_CALL_COST` (50 operations) and return the load-time meter's remaining
+  count clamped to `i32::MAX` directly without a status, available in every export
+  (including `vera_init`, `on_rules`, `on_decide`, `client_init` and `client_on_start`).
+  Tests in `crates/wasm-ext/src/{sandbox_tests,decide_tests,client_tests}.rs`.
+
+## Done (client order feedback and live ControlGroup, RFC 0.6.4)
+
+- `CommandIssuer` (enum 28: `0 Player`, `1 ClientModule`, `2 SimModule`) on `Commanded.id`:
+  `crates/wasm-ext/abi/src/lib.rs`, `src/sim/ext_modules/orders.rs`,
+  `src/sim/world/command_schedule.rs`, `src/app/ui_modules/local.rs`. Simulation raises
+  `0` for player-stream commands and `2` for house orders (`CommandSender::HouseOrder`);
+  `LocalState` tracks in-flight `client_send_order` unit commands (two-pass exact then
+  formation-spread match, consumed on `OrderRefused` as well as `Commanded`, cleared on
+  catch-up or frame rewind) and rewrites matching local `SimEvent` records to `1` before
+  fog-zeroing `other`. Zero wire or save changes.
+- Dropped `client_send_order` refusal: `src/app/ui_modules/local.rs` emits a local
+  `OrderRefused` `SimEvent` (`RateLimited` when local command slots are full, `Other`
+  otherwise) to the sending module whenever `try_schedule_command` or command-owner
+  resolution rejects a command accepted by `client_send_order`.
+- Live `ControlGroup`: `src/app/ui_modules/mod.rs` flattens
+  `Simulation::projected_control_groups()` (`0..=9` keyboard digits, empty for spectators)
+  into `LocalFacts::control_groups` on each render frame instead of `&[]`.
+- Tests in `src/app/ui_modules/{local,mod}.rs`, `src/sim/ext_modules/orders_plan_tests.rs`,
+  and `src/headless_scenario/ext_module_tests/ext_modules_order_tests.rs`.
+
+## Done (client rules reads, RFC 0.6.6)
+
+- `client_rules_get` (`vera:client@1.0`, import 23): `crates/wasm-ext/abi/src/client.rs`,
+  `crates/wasm-ext/src/client_host.rs`, `src/sim/ext_modules/client_reads.rs`,
+  `src/app/ui_modules/{host,mod,reads}.rs`, `src/sim/ext_state/mod.rs`. Reads raw INI
+  values from `Simulation::ext_modules().rules_ini()` when present, falling back to
+  `NativeRulesProcessOwner::saved_scenario_rules().ini()` (working with or without
+  simulation modules and after save restores). Uses a per-match O(1) `ClientRulesGate`
+  built in `UiModules::install` to refuse map-scenario, `VeraDerelicts`, script,
+  team/taskforce/script, house-plan (`RatioTeam*`, `RatioAITriggerTeam`, base nodes,
+  etc.) and embedded pack (`VeraWasmRulesPack`, `VeraWasmUIPack`) sections/keys.
+- Tests in `crates/wasm-ext/src/client_tests.rs`, `src/sim/ext_modules/client_reads_tests.rs`,
+  and `src/app/ui_modules/mod.rs`.
+
+## Done (Allow Automation UI & Player Co-pilot slot, RFC 0.6.7)
+
+- `AutomationAllowed` UI & profile wiring: `[VERA] AutomationAllowed=` in
+  `src/app/persistence/options_profile.rs`, `src/rules/process_owner.rs`,
+  `src/app/process_assets.rs`, `src/util/play_profiles.rs`,
+  `src/app/persistence/play_profiles.rs`, Skirmish Game Options
+  (`src/ui/skirmish_shell/game_options.rs`, `src/app/shell_skirmish.rs`),
+  Multiplayer Room Game Options (`src/ui/multiplayer_setup.rs`,
+  `src/app/shell_network_setup/{actions,teams,view}.rs`), and Options → Extensions
+  (`src/ui/main_menu_dialogs/options{,.rs,/shell.rs,/shell/launcher_pages.rs}`,
+  `src/app/persistence/launcher_apply.rs`). Unhosted `-SPAWN` launches keep
+  `automation_allowed = false` (`src/app/spawn_launch.rs`).
+- Player-installed co-pilot client slot (`Source::Player = 2`):
+  `crates/wasm-ext/abi/src/{lib,client}.rs` (`Limits::PLAYER`, `Source::Player`),
+  `src/util/config.rs` (`PathsConfig::copilots_dir`, `WEB_COPILOTS_DIR`),
+  `src/skirmish_launch/bot_files.rs` (`list_wasm_files_in_dir`, `read_wasm_in_dir`),
+  `src/sim/ext_state/vars.rs` (`lookup_opt`/`find_opt`),
+  `src/sim/ext_modules/{rules,client_reads}.rs`,
+  `src/app/ui_modules/{mod,tree,local,status}.rs`, Options → Extensions Co-pilot selector,
+  `src/app/frontend/desktop_options{,.rs,/controls.rs}`, and all 13 `src/i18n/vera20k.*.ini` files.
+- Tests in `src/skirmish_launch/bot_files.rs`, `src/app/persistence/options_profile.rs`,
+  `src/app/shell_network_setup/teams.rs`, `src/ui/main_menu_dialogs/options/shell.rs`,
+  `src/app/spawn_probe.rs`, and `src/app/ui_modules/mod.rs`.
 
 ## Residuals
 
@@ -968,11 +1081,21 @@ each other while people watch.
 - Orders: `IgnoreOrders` is not honoured (no `IgnoresOrders` refusal) and no receiver
   refuses for credits (no `CannotAfford`); `EjectBunker` answers `Unsupported`;
   `Enter` skips the entry click's What_Action rows (they read the local player's
-  control view); native AI gives missions without commands, so its units raise no
-  `Commanded`; a rally point `CommandAllowed` narrowed still raises `Commanded` on
+  control view); classic native AI gives missions without commands, so its units raise
+  no `Commanded`, whereas the VERA AI commander issues house orders that raise
+  `Commanded` with `id` 2 (`SimModule`) alongside simulation modules; client
+  `DeployMcv` (6), `UnloadPassengers` (16) and `ToggleInfantryDeploy` (20) encode as
+  native `Unload`, which currently raises neither `Commanded` nor `OrderRefused`
+  (dropped commands before stream entry still queue a local `OrderRefused`); a rally
+  point `CommandAllowed` narrowed still raises `Commanded` on
   every producer named; a player's SUSPEND, mobile PLACE and wall sale refusals carry
-  `id` -1; a MEGAMISSION record carrying NavComAux, Planning Mode records and Ares'
-  paid two-stage superweapon commands raise neither result event.
+  `id` -1; a MEGAMISSION record carrying NavComAux outside Planning Mode, a planned
+  path's own leg dispatches and node deletes, and Ares' paid two-stage superweapon
+  commands raise neither result event (each leg is still asked `CommandAllowed` as
+  its own command); a shared-path `PlanWaypoint` appends to every member on that
+  tail node when any member's append passes `CommandAllowed`; paths a module
+  planned stay with their units after the module stops, until a unit gets another
+  order.
 - INI: sounds take numbers only; the map `Wasm.Tags` warning is a match notice, not
   a lobby warning; one module per trigger's `Wasm:` actions.
 - 6i reads: `Engage` uses the target type's own armor (no `TargetArmor`), and a

@@ -5,6 +5,7 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::object_type::AircraftEdgeMode;
 use crate::rules::phobos_switch::phobos_read;
+use crate::rules::targeting_delay::{TargetingDelayGlobals, TargetingDelayKind};
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
@@ -812,6 +813,18 @@ pub struct GeneralRules {
     /// Health ratio threshold below which the bar turns yellow (ConditionYellow= in [AudioVisual]).
     /// Default 0.5 (50%).
     pub condition_yellow: f64,
+    /// Phobos `[AudioVisual] ConditionYellow.Terrain=`. `None` falls back to
+    /// [`Self::condition_yellow`] (`RulesExt::Global()->ConditionYellow_Terrain.Get(...)`
+    /// in `0x71C1FE`/`0x71B98B`).
+    pub condition_yellow_terrain: Option<f64>,
+    /// Phobos `[General]Tibtree.IsPassable=`/`Terrain.IsPassable=`. Both
+    /// `Valueable<bool>` constructor defaults are false; a TerrainType's
+    /// `IsPassable` picks the one its `SpawnsTiberium` names.
+    pub tibtree_is_passable: bool,
+    pub terrain_is_passable: bool,
+    /// Phobos `[General]Tibtree.CanBeBuiltOn=`/`Terrain.CanBeBuiltOn=`.
+    pub tibtree_can_be_built_on: bool,
+    pub terrain_can_be_built_on: bool,
     /// Health ratio threshold below which the bar turns red (ConditionRed= in [AudioVisual]).
     /// Constructor default0.5 at667568..66756E; retail authors0.25.
     /// Native reader evidence: tools/rules_oracle/bridge_landing_inputs.
@@ -1019,6 +1032,11 @@ pub struct GeneralRules {
     /// shot before a unit's idle turret returns (`0x00736B45`) and before a
     /// Gattling building's idle decay starts (`0x0043FEE9`), each plus 5.
     pub guard_area_targeting_delay: i32,
+    /// Phobos' per-side and per-type targeting cadence: the six
+    /// `AI*`/`Player*` delay keys and the two `DistributeTargetingFrame`
+    /// switches (`crate::rules::targeting_delay`). Unset keys keep the stock
+    /// `NormalTargetingDelay=`/`GuardAreaTargetingDelay=` values above.
+    pub targeting_delays: TargetingDelayGlobals,
     /// SFX played when the first occupant enters a CanBeOccupied building.
     /// Parsed from [AudioVisual] BuildingGarrisonedSound (typically "BuildingGarrisoned").
     /// None = no sound configured. Resolved at app layer to a sound.ini entry.
@@ -1777,6 +1795,11 @@ pub struct GeneralRules {
     /// A value <= 0 drains the whole slot
     /// (`UnitClass_Mission_Unload_DumpAmount`, `0x73E411`).
     pub phobos_harvester_dump_amount: f32,
+    /// Phobos `[General] Storage.TiberiumIndex=` (`RulesExt::Storage_TiberiumIndex`,
+    /// `Valueable<int>` default -1): the tiberium slot a unit's raw unload is
+    /// converted into when its refinery sets `Refinery.UseStorage=`. -1 keeps
+    /// the ore's own slot. The key needs Ares (`Hook 0x0073E474`).
+    pub phobos_storage_tiberium_index: i32,
     /// Phobos `[General] HarvesterScanAfterUnload=` (`Valueable<bool>` default
     /// false): after unloading, a harvester rescans its long-scan range and
     /// heads for a nearer ore cell instead of the cell it recorded when full
@@ -2006,6 +2029,12 @@ pub struct GeneralRules {
     /// Sabotage mission). Read in every build and only applied while the
     /// Phobos switch is on (`sim::mission::readiness`).
     pub ready_to_next_mission_moving_check: bool,
+    /// Phobos `[General] BuildingWaypoints=` (`RulesExt`, default false):
+    /// `BuildingTypeClass_CanUseWaypoint` (vtable `0x7E4610`) admits a
+    /// Building to planning mode. The Display hook at `0x4AE95E` only
+    /// dispatches Attack orders for a Building, so a planned Move,
+    /// AttackMove or other order is refused (`sim::world::planning`).
+    pub building_waypoints: bool,
 
     // -- Aircraft ammo reload --
     /// `[General] ReloadRate=` — `RulesClass+0x1508`, ReadDouble (call
@@ -2629,6 +2658,11 @@ impl Default for GeneralRules {
             tree_targeting: false,
             tree_strength: 25,
             condition_yellow: 0.5,
+            condition_yellow_terrain: None,
+            tibtree_is_passable: false,
+            terrain_is_passable: false,
+            tibtree_can_be_built_on: false,
+            terrain_can_be_built_on: false,
             condition_red: 0.5,
             cloaking_stages: 9,
             no_alpha_image_on_buildup: false,
@@ -2677,6 +2711,7 @@ impl Default for GeneralRules {
             normal_targeting_delay: 27,
             dead_bodies: Vec::new(),
             guard_area_targeting_delay: 36,
+            targeting_delays: TargetingDelayGlobals::default(),
             building_garrisoned_sound: None,
             building_abandoned_sound: None,
             sell_sound: None,
@@ -2822,6 +2857,7 @@ impl Default for GeneralRules {
             harvester_load_rate: 2,
             harvester_dump_frames: 15,
             phobos_harvester_dump_amount: 0.0,
+            phobos_storage_tiberium_index: -1,
             phobos_harvester_scan_after_unload: false,
             phobos_building_radio_link_sync_owner: true,
             chrono_delay: 60,
@@ -2880,6 +2916,7 @@ impl Default for GeneralRules {
             fix_repair_step_cost: false,
             bunker_state_update_delay: 15,
             ready_to_next_mission_moving_check: false,
+            building_waypoints: false,
             prone_speed_crawls: 0.67,
             prone_speed_no_crawls: 1.5,
             // RulesClass constructor 0x0066738F.
@@ -3066,6 +3103,36 @@ fn read_anim_name(section: &IniSection, key: &str, default: &Option<String>) -> 
 }
 
 impl GeneralRules {
+    /// The stock cadence a passive scan re-arms its timer with: Area Guard uses
+    /// `GuardAreaTargetingDelay=`, everything else (an attack-mover included,
+    /// whose Phobos key falls back here) `NormalTargetingDelay=`.
+    pub const fn native_targeting_delay(&self, kind: TargetingDelayKind) -> i32 {
+        match kind {
+            TargetingDelayKind::GuardArea => self.guard_area_targeting_delay,
+            TargetingDelayKind::Normal | TargetingDelayKind::AttackMove => {
+                self.normal_targeting_delay
+            }
+        }
+    }
+
+    /// The cadence `kind` re-arms with for a human or computer owner: the
+    /// Phobos per-side key when set, else the stock value. Phobos'
+    /// `TechnoClass_TargetAndEstimateDamage_TargetingDelay` hook at `0x70982C`
+    /// makes this choice before it adds the `RandomRanged(0, 2)` draw.
+    pub fn targeting_delay(&self, kind: TargetingDelayKind, human: bool) -> i32 {
+        self.targeting_delays
+            .delays
+            .delay(kind, human)
+            .unwrap_or_else(|| self.native_targeting_delay(kind))
+    }
+
+    /// Phobos `[AudioVisual] ConditionYellow.Terrain=`, falling back to the
+    /// stock `ConditionYellow`.
+    pub fn condition_yellow_terrain(&self) -> f64 {
+        self.condition_yellow_terrain
+            .unwrap_or(self.condition_yellow)
+    }
+
     pub fn allow_shrouded_subterannean_moves(&self) -> bool {
         self.allow_shrouded_subterannean_moves
     }
@@ -3391,6 +3458,28 @@ impl GeneralRules {
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
         let condition_yellow_native = audio_visual.read_double("ConditionYellow", 0.5);
+        // `TerrainTypeExt`'s global inputs: `ConditionYellow.Terrain` is a
+        // Phobos Nullable<double>, and the four passability/build defaults are
+        // Phobos `Valueable<bool>` reads in `RulesExt::LoadAfterTypeData`.
+        let condition_yellow_terrain_native = phobos_read(|| {
+            audio_visual.read_phobos_nullable_double("ConditionYellow.Terrain", None)
+        });
+        let tibtree_is_passable_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Tibtree.IsPassable", false)
+        });
+        let terrain_is_passable_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Terrain.IsPassable", false)
+        });
+        let tibtree_can_be_built_on_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Tibtree.CanBeBuiltOn", false)
+        });
+        let terrain_can_be_built_on_native = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("Terrain.CanBeBuiltOn", false)
+        });
         let condition_red_native = audio_visual.read_double("ConditionRed", defaults.condition_red);
         // Fixed-catalog IDs are read by the retained native Process owner;
         // this scalar projection alone has no catalog or sound-name reader.
@@ -3561,6 +3650,11 @@ impl GeneralRules {
                 ai_mass_team_phase,
                 vera_ai,
                 condition_yellow: condition_yellow_native,
+                condition_yellow_terrain: condition_yellow_terrain_native,
+                tibtree_is_passable: tibtree_is_passable_native,
+                terrain_is_passable: terrain_is_passable_native,
+                tibtree_can_be_built_on: tibtree_can_be_built_on_native,
+                terrain_can_be_built_on: terrain_can_be_built_on_native,
                 condition_red: condition_red_native,
                 path_delay,
                 attack_delay,
@@ -3711,6 +3805,10 @@ impl GeneralRules {
                 "GuardAreaTargetingDelay",
                 defaults.guard_area_targeting_delay,
             ),
+            // Phobos `RulesExt::ExtData::LoadFromINIFile` reads the six
+            // `AI*`/`Player*` delays and the two distribution switches from
+            // `[General]`; each key's presence is a Phobos input.
+            targeting_delays: phobos_read(|| TargetingDelayGlobals::read(general)),
             veteran_sight: general.read_double("VeteranSight", defaults.veteran_sight),
             veteran_combat: general.read_double("VeteranCombat", defaults.veteran_combat),
             veteran_speed: general.read_double("VeteranSpeed", defaults.veteran_speed),
@@ -4020,6 +4118,11 @@ impl GeneralRules {
             // projects it before Terrain parsing; this is only the ctor value.
             tree_strength: defaults.tree_strength,
             condition_yellow: condition_yellow_native,
+            condition_yellow_terrain: condition_yellow_terrain_native,
+            tibtree_is_passable: tibtree_is_passable_native,
+            terrain_is_passable: terrain_is_passable_native,
+            tibtree_can_be_built_on: tibtree_can_be_built_on_native,
+            terrain_can_be_built_on: terrain_can_be_built_on_native,
             condition_red: condition_red_native,
             cloaking_stages: general.read_int("CloakingStages", 9),
             no_alpha_image_on_buildup: phobos_read(|| {
@@ -4367,6 +4470,9 @@ impl GeneralRules {
             phobos_harvester_dump_amount: phobos_read(|| {
                 general.read_phobos_double("HarvesterDumpAmount", 0.0) as f32
             }),
+            phobos_storage_tiberium_index: phobos_read(|| {
+                general.read_phobos_int("Storage.TiberiumIndex", -1)
+            }),
             phobos_harvester_scan_after_unload: phobos_read(|| {
                 general
                     .read_phobos_nullable_bool("HarvesterScanAfterUnload", Some(false))
@@ -4462,6 +4568,9 @@ impl GeneralRules {
                     "ReadyToNextMission.MovingCheck",
                     defaults.ready_to_next_mission_moving_check,
                 )
+            }),
+            building_waypoints: phobos_read(|| {
+                general.read_bool("BuildingWaypoints", defaults.building_waypoints)
             }),
             prone_speed_crawls: phobos_read(|| {
                 general.read_phobos_double("ProneSpeed.Crawls", defaults.prone_speed_crawls)

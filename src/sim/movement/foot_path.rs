@@ -143,9 +143,9 @@ struct FootSearchEntry<'a> {
     approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
-    /// The path batch's test whether a re-path goes on
-    /// ([`crate::sim::pathfinding::SearchFootEntry::keeps_searching`]);
-    /// none for every other search.
+    /// The path batch's test whether a search with an expansion limit goes
+    /// on ([`crate::sim::pathfinding::SearchFootEntry::keeps_searching`]);
+    /// none for a search without one, such as the Foot's own.
     keep_searching: Option<&'a dyn Fn(u32) -> bool>,
 }
 
@@ -436,6 +436,9 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         self.keep_searching
             .is_none_or(|keep_searching| keep_searching(expanded))
     }
+    fn bounded_search(&self) -> bool {
+        self.keep_searching.is_some()
+    }
     fn finishing_threat_coefficient(
         &self,
     ) -> Result<crate::util::native_x87::NativeF64Bits, String> {
@@ -527,16 +530,24 @@ pub fn astar_code2_chain(
             return clears(chain);
         };
         let mut found_entity: Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> = None;
+        // Phobos `CellClass_CheckPassability_PassableTerrain` (0x483DDF):
+        // an `IsPassable` Terrain object counts as completely passable.
+        let terrain_blocks = || {
+            terrain_objects
+                .id_at_canonical(cell.0, cell.1)
+                .is_some_and(|id| {
+                    terrain_objects
+                        .get(id)
+                        .is_none_or(|terrain| !terrain.is_passable())
+                })
+        };
         if let Some(cell_occ) = occupancy.get(cell.0, cell.1) {
             for occ in cell_occ.iter_layer(layer) {
                 // Native Ground cell-list order: non-building entities ->
                 // ground terrain objects -> building entities. A terrain
                 // object is no Foot and jams the chain before any trailing
                 // building is reached or recorded in `chain.named`.
-                if occ.is_building
-                    && layer == MovementLayer::Ground
-                    && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
-                {
+                if occ.is_building && layer == MovementLayer::Ground && terrain_blocks() {
                     return Ok(chain);
                 }
                 if Some(occ.entity_id) == unlisted {
@@ -550,9 +561,7 @@ pub fn astar_code2_chain(
         let Some((slot_hint, id)) = found_entity else {
             // No entity preceded it on the Ground layer; a terrain object is
             // no Foot and jams the chain.
-            if layer == MovementLayer::Ground
-                && terrain_objects.id_at_canonical(cell.0, cell.1).is_some()
-            {
+            if layer == MovementLayer::Ground && terrain_blocks() {
                 return Ok(chain);
             }
             return clears(chain);
@@ -912,10 +921,9 @@ impl Simulation {
                     && request.urgency != 0
                     && matches!(refusal, CoreRefusal::Native)
                     && self.path_batch.as_ref().is_some_and(|batch| {
-                        self.substrate
-                            .entities
-                            .get(id)
-                            .is_some_and(|actor| batch.pending_slot(&self.substrate.entities, actor, frame))
+                        self.substrate.entities.get(id).is_some_and(|actor| {
+                            batch.pending_slot(&self.substrate.entities, actor, frame)
+                        })
                     })
                 {
                     return Ok(FindPathResult::Failed);
@@ -1636,9 +1644,7 @@ pub(super) fn foot_core_search(
         playfield_bounds,
     }
     .reading(entities, raw_occupation);
-    let (actor, actor_status) = entities
-        .get_with_status(id)
-        .expect("live path requester");
+    let (actor, actor_status) = entities.get_with_status(id).expect("live path requester");
     let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
     let unlisted = (lift == MoverLift::Emulated).then_some(id);

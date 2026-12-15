@@ -1612,6 +1612,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         owner_terrain: None,
         presentation: presentation.then_some(None),
         presentation_order: 0,
+        owner_dead_on_attach: false,
     };
     // The insert must run in every build profile: wrapped in
     // `debug_assert!` it was compiled out of release binaries and no
@@ -1812,7 +1813,7 @@ pub(super) fn anim_cell_overlay_fields(
     shared_cell_dummy: &SharedCellDummy,
     overlays: Option<&OverlayGrid>,
     location: AnimWorldCoord,
-) -> (Option<u8>, u8) {
+) -> (Option<crate::rules::overlay_types::OverlayId>, u8) {
     let grid_fields = |(rx, ry): (u16, u16)| {
         overlays
             .filter(|grid| rx < grid.width() && ry < grid.height())

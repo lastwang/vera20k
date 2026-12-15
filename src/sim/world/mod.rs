@@ -167,6 +167,8 @@ mod main_sound_identity_tests;
 mod native_cell_input_test_fixture;
 mod navigation;
 mod object_turn;
+#[cfg(all(test, tests_sim_combat_d_z))]
+pub(crate) use object_turn::phase3_entity_eligible_for_safe_target;
 mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
@@ -214,9 +216,11 @@ pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 pub mod command_schedule;
 mod planning;
 pub(crate) use planning::PlanningState;
+pub(crate) use planning::planning_record_request;
 pub use planning::{
-    PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph, PlanningDrawNode,
-    PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
+    HousePlanningEdit, PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph,
+    PlanningDrawNode, PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
+    encode_house_planning_record, house_planning_source,
 };
 mod selection_voice;
 pub(crate) mod techno_ai_cloak;
@@ -893,9 +897,9 @@ pub use techno_ai::selected_weapon_fire_error;
 pub use techno_ai::target_check;
 pub(crate) use terrain_deformation::dig_meteor_craters;
 pub(crate) use terrain_deformation::roll_terrain_deformation;
-pub(crate) use track_cell_recalc::{
-    recalculate_track_cell, track_cell_recalc_is_clean, track_recalc_stamp,
-};
+#[cfg(test)]
+pub(crate) use track_cell_recalc::track_recalc_stamp;
+pub(crate) use track_cell_recalc::{recalculate_track_cell, track_cell_recalc_is_clean};
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
@@ -2019,7 +2023,7 @@ pub(crate) fn wake_anchor_for<'a>(
 ) -> Option<(crate::sim::anim_class::AnimWorldCoord, &'a str)> {
     // Foot4DA81A bypasses the locomotor (and its movement-wake producer)
     // while sinking. Unit AI owns that hull's separate jittered wake.
-    if entity.sinking.is_active() {
+    if entity.sinking().is_active() {
         return None;
     }
     let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind())?;

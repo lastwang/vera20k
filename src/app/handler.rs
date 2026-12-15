@@ -500,6 +500,83 @@ impl App {
             },
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::PlayProfiles if left => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                if let Some(action) = super::shell_play_profiles::handle_play_profiles_mouse(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.audio.sfx_player,
+                    &mut state.settings,
+                    down,
+                ) {
+                    super::shell_play_profiles::finish_play_profiles_action(
+                        &state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.audio,
+                        &state.settings,
+                        action,
+                    );
+                }
+            }
+            ScreenPage::PlayProfiles
+                if matches!(edge, Some((MouseButton::Right, ElementState::Pressed))) =>
+            {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                super::shell_play_profiles::handle_play_profiles_right_click(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.audio.sfx_player,
+                    &mut state.settings,
+                );
+            }
             ScreenPage::Replays if left => Self::handle_replays_mouse(state, down),
             ScreenPage::Campaign if left => match down {
                 None => {
@@ -1196,19 +1273,6 @@ impl App {
             );
             return true;
         }
-        // The Superweapons page lies over Game Options, so BACK leaves it
-        // first, as its Back button does.
-        if state.frontend.skirmish_shell_state.superweapons().is_some() {
-            super::shell_skirmish::close_skirmish_superweapons(
-                &state.platform,
-                &state.config,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-                &mut state.process_assets,
-                &mut state.settings,
-            );
-            return true;
-        }
         if state.frontend.skirmish_shell_state.game_options().is_some() {
             super::shell_skirmish::close_skirmish_game_options(
                 &state.platform,
@@ -1347,6 +1411,7 @@ impl App {
                 | ScreenPage::MovieList
                 | ScreenPage::Replays
                 | ScreenPage::Mods
+                | ScreenPage::PlayProfiles
                 | ScreenPage::Campaign
                 | ScreenPage::LoadSavedGame
                 | ScreenPage::Skirmish
@@ -1480,6 +1545,7 @@ impl App {
                 );
                 super::shell_main_menu::open_launcher_options_dialog(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.chrome,
@@ -1491,6 +1557,42 @@ impl App {
                     &state.settings,
                 );
             }),
+            ScreenPage::PlayProfiles => {
+                if let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.shell_art,
+                    &mut state.shell_layout,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.match_presentation,
+                    &mut state.frontend.play_profiles,
+                    &mut state.dialogs,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.settings,
+                    Some(KeyCode::Escape),
+                    None,
+                ) {
+                    super::shell_play_profiles::finish_play_profiles_action(
+                        &state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.audio,
+                        &state.settings,
+                        action,
+                    );
+                }
+            }
             // VERA's campaign catalog closes on Escape; the retail campaign
             // page returns to Single Player.
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
@@ -1707,6 +1809,7 @@ impl App {
             ))
             || Self::shell_menu_key(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.shell_art,
                 &mut state.frontend,
@@ -1752,6 +1855,47 @@ impl App {
             state.frontend.chrome.screen(),
         );
         match screen {
+            ScreenPage::PlayProfiles => {
+                if pressed
+                    && let PhysicalKey::Code(code) = event.physical_key
+                    && (fresh_press || code != KeyCode::Escape)
+                    && let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
+                        &mut state.platform,
+                        &state.config,
+                        &mut state.renderer,
+                        &mut state.shell_art,
+                        &mut state.shell_layout,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.multiplayer_shell_runtime,
+                        &mut state.match_state.match_presentation,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &mut state.process_assets,
+                        &state.strings,
+                        &mut state.settings,
+                        Some(code),
+                        event.text.as_deref(),
+                    )
+                {
+                    super::shell_play_profiles::finish_play_profiles_action(
+                        &state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend.chrome,
+                        &mut state.frontend.main_menu,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.audio,
+                        &state.settings,
+                        action,
+                    );
+                }
+                return;
+            }
             ScreenPage::CoopScore => return crate::app::online_driver::coop_score_key(state, event),
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
                 if pressed
@@ -1790,7 +1934,7 @@ impl App {
                     )
                 );
                 super::shell_skirmish::choose_map_search_key(
-                    &state.platform,
+                    &mut state.platform,
                     &state.renderer,
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
@@ -1905,6 +2049,14 @@ impl App {
                             code,
                             text,
                         );
+                        if state.frontend.skirmish_shell_state.setups_browser().is_none() {
+                            crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
+                                state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                                state.config.active_mod_profile(),
+                                &mut state.frontend.skirmish_shell_state,
+                                &state.settings,
+                            );
+                        }
                         play_ui_sounds(
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
@@ -1932,14 +2084,18 @@ impl App {
                 }
                 return;
             }
-            // VERA's Game Options box takes the keys over the page; its
-            // OK takes Escape and Enter, as the room's does.
+            // VERA's Game Options box takes Escape/Enter (save & close) and
+            // Left/Right/PageUp/PageDown (turn pages when paginated).
             if game_options {
                 let key = match event.physical_key {
                     PhysicalKey::Code(KeyCode::Escape) => Some(vera20k_gui::Key::Escape),
                     PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
                         Some(vera20k_gui::Key::Enter)
                     }
+                    PhysicalKey::Code(KeyCode::ArrowLeft) => Some(vera20k_gui::Key::Left),
+                    PhysicalKey::Code(KeyCode::ArrowRight) => Some(vera20k_gui::Key::Right),
+                    PhysicalKey::Code(KeyCode::PageUp) => Some(vera20k_gui::Key::PageUp),
+                    PhysicalKey::Code(KeyCode::PageDown) => Some(vera20k_gui::Key::PageDown),
                     _ => None,
                 };
                 if let Some(key) = key.filter(|_| fresh_press) {
@@ -2339,6 +2495,13 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
+            ScreenPage::PlayProfiles => super::shell_play_profiles::handle_play_profiles_wheel(
+                &state.renderer.gpu,
+                &state.frontend.play_profiles,
+                &mut state.dialogs,
+                &state.shell_layout,
+                lines,
+            ),
             // The saved-game list on the main menu's Load Saved Game page.
             ScreenPage::LoadSavedGame => {
                 state.saved_games.wheel(lines);
@@ -2380,6 +2543,8 @@ impl App {
                         state.frontend.chrome.screen(),
                         &state.settings,
                         dialog.category(),
+                        dialog.menu_plan(),
+                        dialog.has_installed_mods(),
                     );
                     dialog.shell_mouse_wheel(lines, x, y, &layout);
                     Self::dispatch_launcher_options_output(state, dialog);
@@ -2394,7 +2559,7 @@ impl App {
                     &state.shell_rules,
                     state.match_state.sim_runtime.rules(),
                 );
-                super::shell_skirmish::handle_skirmish_shell_mouse_wheel(
+                if super::shell_skirmish::handle_skirmish_shell_mouse_wheel(
                     &state.renderer,
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
@@ -2404,7 +2569,9 @@ impl App {
                     &state.strings,
                     state.match_state.input.cursor_px(),
                     lines,
-                );
+                ) {
+                    state.platform.window.request_redraw();
+                }
             }
             ScreenPage::InGameShell(_)
                 if state
@@ -2540,7 +2707,10 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
-            ScreenPage::MovieList | ScreenPage::Mods | ScreenPage::Replays => {
+            ScreenPage::MovieList
+            | ScreenPage::Mods
+            | ScreenPage::PlayProfiles
+            | ScreenPage::Replays => {
                 super::shell_movies_credits::poll_family_list(window, dialogs)
             }
             // A mission catalog's or Ares's list, which shows no emblem.
@@ -2951,6 +3121,14 @@ impl ApplicationHandler for App {
                 }),
             self.spawn_request
                 .as_ref()
+                .and_then(|request| request.phobos_setting)
+                .or_else(|| {
+                    self.hidden_run
+                        .as_ref()
+                        .and_then(super::hidden_run::HiddenRun::phobos_setting)
+                }),
+            self.spawn_request
+                .as_ref()
                 .and_then(crate::app::frontend::spawn_ini::SpawnRequest::room_ra2_mode),
             game_folder_setup
                 .then(super::app_bundle::own_game_folder)
@@ -3079,6 +3257,35 @@ impl ApplicationHandler for App {
                 state.platform.hold_window_events();
             }
             return;
+        }
+        if let Some(state) = self.state.as_mut() {
+            // The observer's statistics panel: runs after held-event queueing
+            // so clicks observe the in-order cursor position and never double
+            // fire on release.
+            if let WindowEvent::CursorMoved { position, .. } = &event {
+                state
+                    .match_state
+                    .observer_stats
+                    .cursor(position.x as f32, position.y as f32);
+            }
+            if let WindowEvent::MouseInput {
+                state: button_state,
+                button: winit::event::MouseButton::Left,
+                ..
+            } = &event
+                && *state.frontend.chrome.screen() == GameScreen::InGame
+                && !state.match_state.menus.is_open()
+                && state.match_state.observer_stats.active()
+            {
+                let consumed = match button_state {
+                    ElementState::Pressed => state.match_state.observer_stats.click(),
+                    ElementState::Released => state.match_state.observer_stats.release(),
+                };
+                if consumed {
+                    state.platform.window.request_redraw();
+                    return;
+                }
+            }
         }
         let shell_capture_active = self.shell_capture.is_some();
         let hidden_run_active = self.hidden_run.is_some();
@@ -3468,6 +3675,48 @@ impl ApplicationHandler for App {
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         );
+                        if watching {
+                            // An open IME composition owns pressed keys (`app::input::ime`).
+                            if pressed && state.platform.ime.composing() {
+                                return;
+                            }
+                            let unmodified = event.key_without_modifiers();
+                            let edge = crate::app::types::InGameKeyEdge {
+                                physical: code,
+                                logical: &event.logical_key,
+                                unmodified: &unmodified,
+                                location: event.location,
+                                state: event.state,
+                                repeat: event.repeat,
+                                text: event.text.as_deref(),
+                            };
+                            if crate::app::input_driver::watcher_chat_key_edge(
+                                &state.platform,
+                                &state.renderer,
+                                &state.diag,
+                                &mut state.frontend,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.strings,
+                                &state.settings,
+                                &edge,
+                            ) {
+                                release_held_key(&mut state.match_state.input, event);
+                                return;
+                            }
+                        }
+                        // The observer's statistics tables (F1-F9, no
+                        // modifier) while this game watches its match.
+                        if in_game
+                            && !state.match_state.menus.is_open()
+                            && pressed
+                            && !event.repeat
+                            && state.platform.modifiers.live().is_empty()
+                            && state.match_state.observer_stats.key(code)
+                        {
+                            state.platform.window.request_redraw();
+                            return;
+                        }
                         if code == KeyCode::Escape
                             && pressed
                             && !event.repeat
@@ -3651,6 +3900,7 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                WindowEvent::Ime(_) if watching => {}
                 // A watcher or a replay opened from the shell uses the normal
                 // close path, including any pending online match cleanup.
                 WindowEvent::CloseRequested
@@ -3999,17 +4249,25 @@ impl ApplicationHandler for App {
                 if active {
                     state.platform.refresh_pointer_in_client();
                     state.platform.apply_cursor_confinement();
-                    // Back from the folder, perhaps with a new mod in it.
-                    let on_mods_page = crate::app::input::precedence::route_page(
+                    // Back from the folder, perhaps with a new mod or Play Profile in it.
+                    let route_page = crate::app::input::precedence::route_page(
                         &state.frontend,
                         &state.saved_games,
                         &state.movies,
-                    ) == ScreenPage::Mods;
+                    );
                     super::shell_mods::refresh_mods_page(
                         state.config.game_config(),
-                        on_mods_page,
+                        route_page == ScreenPage::Mods,
                         &mut state.frontend.mods,
                         &mut state.dialogs,
+                    );
+                    super::shell_play_profiles::refresh_play_profiles_page(
+                        &state.config,
+                        route_page == ScreenPage::PlayProfiles,
+                        &state.frontend.skirmish_shell_state,
+                        &mut state.frontend.play_profiles,
+                        &mut state.dialogs,
+                        &state.settings,
                     );
                 }
                 if !active {
@@ -4534,6 +4792,7 @@ impl ApplicationHandler for App {
                     );
                     let session_mode = state.match_state.session_mode();
                     crate::app::shell_network_setup::poll(
+                        &mut state.platform,
                         &state.config,
                         &state.renderer,
                         route,
@@ -4942,7 +5201,14 @@ impl ApplicationHandler for App {
                     Self::render_frame(state, event_loop, None, None, pass),
                     Ok(FrameRenderOutcome::Deferred)
                 );
-                event_loop.set_control_flow(if deferred {
+                let watcher_has_backlog = Self::watcher_has_catch_up_frame(
+                    &state.platform,
+                    &state.diag.frame_step,
+                    &state.frontend,
+                    &state.match_state,
+                    crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+                );
+                event_loop.set_control_flow(if deferred || watcher_has_backlog {
                     ControlFlow::Poll
                 } else {
                     ControlFlow::WaitUntil(Self::match_service_wake(
@@ -5026,12 +5292,23 @@ impl ApplicationHandler for App {
                     {
                         return;
                     }
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(Self::match_service_wake(
-                        &state.platform.frame_pacer,
-                        state.frontend.chrome.screen(),
+                    let watcher_has_backlog = Self::watcher_has_catch_up_frame(
+                        &state.platform,
+                        &state.diag.frame_step,
+                        &state.frontend,
                         &state.match_state,
-                        Instant::now(),
-                    )));
+                        crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+                    );
+                    event_loop.set_control_flow(if watcher_has_backlog {
+                        ControlFlow::Poll
+                    } else {
+                        ControlFlow::WaitUntil(Self::match_service_wake(
+                            &state.platform.frame_pacer,
+                            state.frontend.chrome.screen(),
+                            &state.match_state,
+                            Instant::now(),
+                        ))
+                    });
                 } else {
                     // Nothing on screen to keep fresh: draw no frames until a
                     // window event (including the un-occlude edge). The shell's
@@ -5050,11 +5327,16 @@ impl ApplicationHandler for App {
                 // pass draws only once the picture changed and the limits let
                 // it. Window events draw at once, and a moving picture or an
                 // asked-for redraw draws as soon as the limits pass.
-                let pass = state
-                    .platform
-                    .redraw_gate
-                    .probe_due(Instant::now())
-                    .then(|| Self::render_frame(state, event_loop, None, None, FramePass::Probe));
+                let watcher_has_backlog = Self::watcher_has_catch_up_frame(
+                    &state.platform,
+                    &state.diag.frame_step,
+                    &state.frontend,
+                    &state.match_state,
+                    crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+                );
+                let pass = (watcher_has_backlog
+                    || state.platform.redraw_gate.probe_due(Instant::now()))
+                .then(|| Self::render_frame(state, event_loop, None, None, FramePass::Probe));
                 match pass {
                     Some(Ok(FrameRenderOutcome::Deferred)) => {
                         event_loop.set_control_flow(ControlFlow::Poll);
@@ -5065,7 +5347,16 @@ impl ApplicationHandler for App {
                             log::error!("Render: {err:#}");
                         }
                         let now = Instant::now();
-                        if state.platform.redraw_gate.next_pass(now)
+                        let watcher_still_has_backlog = Self::watcher_has_catch_up_frame(
+                            &state.platform,
+                            &state.diag.frame_step,
+                            &state.frontend,
+                            &state.match_state,
+                            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
+                        );
+                        if watcher_still_has_backlog {
+                            event_loop.set_control_flow(ControlFlow::Poll);
+                        } else if state.platform.redraw_gate.next_pass(now)
                             == crate::app::match_runtime::redraw_gate::NextPass::Draw
                         {
                             event_loop.set_control_flow(

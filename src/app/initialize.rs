@@ -9,9 +9,8 @@ use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsP
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BasicSection, BitFont, GameConfig,
-    GameScreen, GpuContext, Instant, PhysicalSize, PlatformState,
-    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BitFont, GameConfig, GameScreen, GpuContext,
+    Instant, PhysicalSize, PlatformState, Result, SidebarChromeLayoutSpec,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -297,6 +296,9 @@ impl App {
         // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
         // instead of VERA.INI's.
         spawn_ares: Option<crate::util::ares_launch::AresSetting>,
+        // A `-SPAWN` launch file's `[Settings] Phobos=`, which this launch
+        // plays instead of VERA.INI's.
+        spawn_phobos: Option<crate::util::phobos_launch::PhobosSetting>,
         // An online room's pinned edition (`[Relay] Room`), which this launch
         // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
         spawn_ra2: Option<bool>,
@@ -404,7 +406,7 @@ impl App {
         let profile_screen = crate::app::persistence::options_profile::player_launch_window_size(
             options_load.startup_shell_screen,
         );
-        let options_profile = options_load.retained_profile;
+        let mut options_profile = options_load.retained_profile;
         // RA2 mode holds for the whole launch, as the mod does: an online room's
         // pinned edition overrides `-ra2` and VERA.INI's saved edition; outside
         // a room, the `-ra2` switch or saved edition applies before any archive
@@ -435,7 +437,6 @@ impl App {
         } else {
             crate::app::shell_wol::LauncherSignIn::default()
         };
-        let personal_rules = options_profile.personal_rules();
         // The Ares setting holds for the whole launch, as the mod does.
         let ares_setting = spawn_ares.unwrap_or(options_profile.ares());
         if ares_setting != crate::util::ares_launch::AresSetting::Auto {
@@ -461,7 +462,7 @@ impl App {
         }
         // The Phobos setting holds for the whole launch too; the rules the
         // manager selects carry it into every game (`RuleSet::phobos`).
-        let phobos_setting = options_profile.phobos();
+        let phobos_setting = spawn_phobos.unwrap_or(options_profile.phobos());
         if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
             log::info!(
                 "Phobos setting for this start: {}",
@@ -490,11 +491,12 @@ impl App {
             .as_ref()
             .map(|config| config.ini.clone())
             .unwrap_or_default();
-        let (resources, ares_setting, kratos_setting) = mods.select_resources(
+        let (resources, ares_setting, kratos_setting, phobos_setting) = mods.select_resources(
             &base_ini,
             startup_options.media_archive_mode,
             ares_setting,
             kratos_setting,
+            phobos_setting,
         );
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.
@@ -506,6 +508,45 @@ impl App {
             mods.add_rules_file_notice(text);
         }
         crate::map::source::set_mod_dir(mods.dir().map(std::path::Path::to_owned));
+        // Load an active mod's optional `veraprofile.json` and reconcile the
+        // player's per-mod / vanilla Play Profile before reading personal rules
+        // or shell visuals. Captures, `-SPAWN`, `-REPLAY`, and launches before a
+        // valid game folder is configured stay untouched so saved profile state
+        // and one-time legacy `RA2MD.INI` imports are never disturbed.
+        let interactive_with_game_data = capture_dimensions.is_none()
+            && !external_launch
+            && replay_retail_directory.is_none()
+            && game_config.as_ref().is_some_and(|config| {
+                crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+            });
+        let active_mod_profile = interactive_with_game_data
+            .then(|| {
+                mods.active().map(|active| {
+                    let shipped = crate::util::play_profiles::load_mod_profile(
+                        active.dir.path(),
+                        &active.title,
+                    );
+                    crate::util::play_profiles::ActiveModProfile::new(&active.folder, shipped)
+                })
+            })
+            .flatten();
+        let reconciled_skirmish_patch = if interactive_with_game_data
+            && let Some(config) = game_config.as_ref()
+        {
+            match crate::app::persistence::play_profiles::reconcile_startup_profile(
+                config.paths.settings_dir(),
+                active_mod_profile.as_ref(),
+                &mut options_profile,
+            ) {
+                Ok(patch) => patch,
+                Err(error) => {
+                    log::warn!("Could not reconcile startup Play Profile: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         // HD art can be on only when the mod brings an HD art pack.
         crate::render::hd_art::refresh_pack_available();
         let (window_width, window_height, window_visible) =
@@ -616,6 +657,24 @@ impl App {
             Some(event_loop) => Some(Arc::new(event_loop.create_window(window_attrs)?)),
             None => None,
         };
+        #[cfg(target_os = "linux")]
+        if let (Some(event_loop), Some(window)) = (host.event_loop(), &window) {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            // Deepin/treeland honors xdg-decoration's server-side mode request
+            // without emitting `zxdg_toplevel_decoration_v1.configure`, leaving
+            // winit's Adwaita CSD frame visible below the compositor's title
+            // bar. Calling `set_decorations(false)` after creation hides only
+            // winit's duplicate frame while keeping treeland's SSD; if a future
+            // treeland release starts sending `configure(Server)`, winit's
+            // `set_decorate(false)` would request client-side mode and remove
+            // both bars, so revisit this workaround on a treeland/winit upgrade.
+            if !capture
+                && event_loop.is_wayland()
+                && super::wayland_decorations::should_hide_client_frame()
+            {
+                window.set_decorations(false);
+            }
+        }
         // A windowed launch opens in the middle of the chosen screen, or of the
         // one the system picked when none is chosen. Full screen already covers
         // it from the attributes above.
@@ -747,7 +806,8 @@ impl App {
                 profile_lock,
                 main_menu_shell_error,
                 startup_files,
-                personal_rules,
+                active_mod_profile,
+                reconciled_skirmish_patch,
                 mods,
                 options_profile,
                 launcher_sign_in,
@@ -782,7 +842,10 @@ impl App {
         profile_lock: Option<std::fs::File>,
         mut main_menu_shell_error: Option<String>,
         startup_files: StartupFiles,
-        personal_rules: crate::rules::personal_rules::PersonalRules,
+        active_mod_profile: Option<crate::util::play_profiles::ActiveModProfile>,
+        reconciled_skirmish_patch: Option<
+            crate::app::persistence::play_profiles::ReconciledSkirmishPatch,
+        >,
         mods: crate::app::mods::Mods,
         options_profile: RetailOptionsProfile,
         launcher_sign_in: crate::app::shell_wol::LauncherSignIn,
@@ -798,6 +861,7 @@ impl App {
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
         phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
+        let personal_rules = options_profile.personal_rules();
         let crate::app::renderer_state::RendererParts {
             batch_renderer,
             status_screen_fill,
@@ -1085,7 +1149,7 @@ impl App {
                     crate::app::frontend::skirmish_session::skirmish_global_defaults(
                         &skirmish_shell_state,
                     );
-                let multiplayer_shell_runtime =
+                let mut multiplayer_shell_runtime =
                     crate::app::frontend::skirmish_session::MultiplayerShellRuntime::initialize(
                         frontend_seed.value,
                         &mut process_assets,
@@ -1096,6 +1160,9 @@ impl App {
                         startup_rules.as_ref(),
                         skirmish_defaults,
                     );
+                if let Some(patch) = reconciled_skirmish_patch.as_ref() {
+                    multiplayer_shell_runtime.apply_skirmish_session_overrides(patch);
+                }
                 multiplayer_shell_runtime.hydrate_shell(
                     &mut skirmish_shell_state,
                     scenario_catalog.shell_maps(),
@@ -1221,7 +1288,8 @@ impl App {
                     && game_config.as_ref().is_some_and(|config| {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
-                let config = crate::app::config::Config::new(game_config);
+                let config = crate::app::config::Config::new(game_config)
+                    .with_active_mod_profile(active_mod_profile);
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 let config = config.with_profile_lock(profile_lock);
                 let high_terrain_lift = config.high_terrain_building_lift();
@@ -1293,6 +1361,7 @@ impl App {
                             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::new(),
                         ui_modules: None,
                         cheat_panel: crate::app::cheat_panel::CheatPanelState::new(),
+                        observer_stats: Default::default(),
                     },
 
                     frontend: crate::app::frontend::state::FrontendState {
@@ -1308,6 +1377,7 @@ impl App {
                         skirmish_aux: Default::default(),
                         login_info: Default::default(),
                         mods,
+                        play_profiles: Default::default(),
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         updater: Default::default(),
                         skirmish_shell_state,

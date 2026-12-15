@@ -303,6 +303,14 @@ impl DomainClaims {
             .map(|(&index, _)| index as usize)
     }
 
+    /// The houses bots play, by array index, ascending.
+    fn bot_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.houses
+            .iter()
+            .filter(|(_, claim)| claim.bot_seat != 0)
+            .map(|(&index, _)| index as usize)
+    }
+
     /// Whether a bot plays house `index`.
     pub fn is_bot_house(&self, index: usize) -> bool {
         u32::try_from(index)
@@ -323,6 +331,11 @@ impl DomainClaims {
         claim.set(ModuleSource::Bot(seat), DOMAIN_ALL as u8);
         self.houses.insert(index, claim);
         true
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seat_bot_for_test(&mut self, index: u32, seat: u8) -> bool {
+        self.seat_bot(index, seat)
     }
 
     /// Releases every bit `source` holds; the seats stay seats.
@@ -557,14 +570,18 @@ pub fn seat_bot_houses(
 }
 
 /// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
-/// in registration order. Every claim writer calls it, and so does a load
-/// (`restore_ext_modules`), so the seats always follow the saved claims; a
-/// release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that became
-/// seats.
+/// in registration order, and which houses bots play
+/// ([`Houses::mark_bot_seats`]). Every claim writer calls it, and so does a
+/// load (`restore_ext_modules`), so the seats always follow the saved claims;
+/// a release keeps every seat ([`SEAT_SIGHT`]). Returns the houses that
+/// became seats.
 pub fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) -> Vec<InternedId> {
-    if claims.is_empty() && houses.module_seats().is_empty() {
+    if claims.is_empty() && houses.module_seats().is_empty() && houses.bot_seats().is_empty() {
         return Vec::new();
     }
+    // The bot seats' houses play the player's economy (RFC 0001 6j); a
+    // load has only the claims to say which they are.
+    houses.mark_bot_seats(claims.bot_indices());
     houses.seat_module_houses(claims.seat_indices())
 }
 
