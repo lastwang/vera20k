@@ -153,8 +153,11 @@ pub struct SequencedTiming {
 }
 
 /// Authenticated relay capability and the latest contiguous pause marker.
-/// A client still finishes `frame` before it is stopped; this state never
-/// pauses a local simulation ahead of another participant's canonical input.
+/// `available` reports whether this client may request pause/resume (always
+/// `false` for live watchers); `paused` reports whether the healthy stream is
+/// paused after `frame`. A client still finishes `frame` before it is stopped;
+/// this state never pauses a local simulation ahead of another participant's
+/// canonical input.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MultiplayerPauseStatus {
     pub available: bool,
@@ -479,6 +482,9 @@ struct RelayDesync {
 #[derive(Debug, Default)]
 struct CommittedFrame {
     frame: u32,
+    // Socket time at which this frame became contiguous. Later turns drained
+    // in the same service pass must not move this diagnostic timestamp.
+    received_at: Option<Instant>,
     records: Vec<CommandRecord>,
     // The first of `records`, from the markers after the previous frame: the
     // GAMESPEED events of game speeds players set.
@@ -853,6 +859,13 @@ pub(super) struct SequencedSession {
     lag_changes: Vec<MatchLagChange>,
 }
 
+impl super::LiveCommandSession {
+    /// When a buffered frame became contiguous, for stall diagnostics.
+    pub fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        self.sequenced.as_ref()?.frame_received_at(frame)
+    }
+}
+
 impl SequencedSession {
     /// `cert` is the transport's certificate, as `super::relay_clock` read it.
     pub(super) fn new(
@@ -1170,6 +1183,14 @@ impl SequencedSession {
         }
     }
 
+    fn frame_received_at(&self, frame: u32) -> Option<Instant> {
+        let offset = frame.checked_sub(self.frames.front()?.frame)?;
+        self.frames
+            .get(offset as usize)
+            .filter(|item| item.frame == frame)?
+            .received_at
+    }
+
     pub(super) fn timing(&self) -> Option<SequencedTiming> {
         self.latest_frame_receipt
     }
@@ -1180,12 +1201,13 @@ impl SequencedSession {
 
     pub(super) fn pause_status(&self) -> MultiplayerPauseStatus {
         MultiplayerPauseStatus {
-            available: self.started
+            available: self.watch.is_none()
+                && self.started
                 && !self.failed()
                 && self.active_sources != 0
                 && self.pause_supported_sources & self.active_sources == self.active_sources,
             pending: self.pause_request.is_some(),
-            paused: self.pause.paused,
+            paused: !self.failed() && self.pause.paused,
             frame: self.pause.frame,
             epoch: self.pause.epoch,
         }
@@ -2034,6 +2056,7 @@ impl SequencedSession {
                     let next = frame
                         .checked_add(1)
                         .ok_or(SequencedError::InvalidTimeline)?;
+                    self.assembling.received_at = Some(received_at);
                     self.frames.push_back(std::mem::replace(
                         &mut self.assembling,
                         CommittedFrame {
@@ -3142,6 +3165,27 @@ mod delivery_counter_tests {
     use super::fixtures::session_for;
     use super::*;
 
+    #[test]
+    fn one_drain_retains_each_contiguous_frame_receipt() {
+        let mut session = session_for(&[0, 1]);
+        let start = Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let end = |sequence, frame| OrderEvent::Entry(OrderEntry::FrameEnd { sequence, frame });
+        // The hole at frame 2 also blocks frame 3, which arrived earlier.
+        session.receive(end(1, 1), at(20)).unwrap();
+        session.receive(end(3, 3), at(40)).unwrap();
+        session.receive(end(2, 2), at(70)).unwrap();
+        session.receive(end(4, 4), at(90)).unwrap();
+        session.assemble().unwrap();
+        assert_eq!(session.frame_received_at(0), None);
+        assert_eq!(session.frame_received_at(1), Some(at(20)));
+        assert_eq!(session.frame_received_at(2), Some(at(70)));
+        assert_eq!(session.frame_received_at(3), Some(at(70)));
+        assert_eq!(session.frame_received_at(4), Some(at(90)));
+        assert_eq!(session.frame_received_at(5), None);
+        assert_eq!(session.timing().unwrap().received_at, at(90));
+    }
+
     /// A local batch's round trip runs from its first transmission to the
     /// receipt of the frame the relay sealed it into, counted once.
     #[test]
@@ -4164,5 +4208,40 @@ mod watch_tests {
             session.recovery_status(15_050, 0),
             Some(super::super::NetworkRecoveryStatus::CatchingUp { frames: 200 })
         );
+    }
+
+    #[test]
+    fn watcher_cannot_pause_match_even_after_seeing_pause_markers() {
+        let mut session = watcher();
+        session.started = true;
+        session.active_sources = 0b11;
+        session.pause_supported_sources = 0b11;
+        session
+            .receive(
+                OrderEvent::Entry(OrderEntry::Pause {
+                    sequence: 1,
+                    frame: 0,
+                    epoch: 1,
+                    paused: true,
+                    source: 1,
+                }),
+                Instant::now(),
+            )
+            .unwrap();
+        session.assemble().unwrap();
+
+        let status = session.pause_status();
+        assert!(status.paused, "watcher still reflects stream pause state");
+        assert!(
+            !status.available,
+            "watcher must never expose Pause All Players"
+        );
+        assert!(!session.request_pause(false));
+        assert!(!session.pause_status().pending);
+
+        session.watch = None;
+        assert!(session.pause_status().available);
+        assert!(session.request_pause(false));
+        assert!(session.pause_status().pending);
     }
 }

@@ -45,6 +45,12 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::CHARGE_TURRET_TIMER_FIELD,
                 super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 super::migration::ANIM_FIRING_ANIM_FIELD,
+                super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
+                super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
+                super::migration::NATIVE_RULES_PARASITE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
             ],
             absent_fills: &[
                 (
@@ -53,6 +59,27 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
                 ),
                 ("BuildingPart", "grinding_weapon", &[0; 12]),
+                (
+                    "Seldom",
+                    "wh_anim_remaining_creation_interval",
+                    &[0, 0, 0, 0],
+                ),
+                ("Simulation", "warhead_anim_runtime", &[0; 8]),
+                (
+                    "AnimObject",
+                    "kratos_damage_timer",
+                    &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_parasite",
+                    super::migration::PARASITE_DEFAULT_READ,
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_jumpjet",
+                    super::migration::JUMPJET_DEFAULT_READ,
+                ),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -80,14 +107,41 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::CHARGE_TURRET_TIMER_FIELD,
                 super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
                 super::migration::ANIM_FIRING_ANIM_FIELD,
+                super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+                super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
+                super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
+                super::migration::NATIVE_RULES_PARASITE_FIELDS,
+                super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
                 ("BuildingPart", "grinding_weapon", &[0; 12]),
                 (
+                    "Seldom",
+                    "wh_anim_remaining_creation_interval",
+                    &[0, 0, 0, 0],
+                ),
+                ("Simulation", "warhead_anim_runtime", &[0; 8]),
+                (
                     "TurretSelection",
                     "charge_turret_timer",
                     &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                (
+                    "AnimObject",
+                    "kratos_damage_timer",
+                    &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_parasite",
+                    super::migration::PARASITE_DEFAULT_READ,
+                ),
+                (
+                    "ProcessedType",
+                    "warhead_jumpjet",
+                    super::migration::JUMPJET_DEFAULT_READ,
                 ),
             ],
             removed_fields: &[],
@@ -175,6 +229,12 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::CHARGE_TURRET_TIMER_FIELD,
             super::migration::SKIP_TARGET_CHANGE_RESET_SEQUENCE_FIELD,
             super::migration::ANIM_FIRING_ANIM_FIELD,
+            super::migration::SELDOM_WARHEAD_ANIM_INTERVAL_FIELD,
+            super::migration::WARHEAD_ANIM_RUNTIME_FIELD,
+            super::migration::ANIM_KRATOS_DAMAGE_FIELDS,
+            super::migration::PROCESSED_TYPE_WARHEAD_PARASITE,
+            super::migration::NATIVE_RULES_PARASITE_FIELDS,
+            super::migration::PROCESSED_TYPE_WARHEAD_JUMPJET,
         ],
         absent_fills: &[
             (
@@ -191,6 +251,27 @@ fn initial_layout() -> save_codec::PreviousLayout {
             ("PathBatch", "paced", &[0; 8]),
             ("PathBatch", "files", &[0; 8]),
             ("BuildingPart", "grinding_weapon", &[0; 12]),
+            (
+                "Seldom",
+                "wh_anim_remaining_creation_interval",
+                &[0, 0, 0, 0],
+            ),
+            ("Simulation", "warhead_anim_runtime", &[0; 8]),
+            (
+                "AnimObject",
+                "kratos_damage_timer",
+                &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+            ),
+            (
+                "ProcessedType",
+                "warhead_parasite",
+                super::migration::PARASITE_DEFAULT_READ,
+            ),
+            (
+                "ProcessedType",
+                "warhead_jumpjet",
+                super::migration::JUMPJET_DEFAULT_READ,
+            ),
             (
                 "TechnoTypeReferences",
                 "deploying_anim_reverse_for_undeploy",

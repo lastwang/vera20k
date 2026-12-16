@@ -91,6 +91,7 @@ impl RuleSet {
             );
         }
         rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
+        rules.kratos_auto_from_art = processed.kratos_inputs().art_keys_can_enable(kratos_global);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
@@ -125,6 +126,11 @@ impl RuleSet {
                 // shape unless the switch plays.
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
+            }
+            // `Jumpjet*=` warhead overrides only apply while Phobos is on;
+            // with the switch off the target's own Jumpjet block stands.
+            for warhead in &mut rules.warhead_types {
+                warhead.jumpjet_override = Default::default();
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
@@ -1755,6 +1761,8 @@ impl RuleSet {
                 crate::rules::digital_display::DigitalDisplayGlobals::from_ini(ini),
             )
         };
+        let kratos_health_text_globals =
+            crate::rules::kratos_health_text::KratosHealthTextGlobals::from_ini(ini);
         let (attach_effect_types, attach_effect_globals) = {
             let attach_effect_types = processed.attach_effect_types().cloned().unwrap_or_default();
             log::info!(
@@ -1873,12 +1881,14 @@ impl RuleSet {
                 let array_index =
                     type_array_indices.get_or_insert(category, id, registry_index as i32);
                 if let Some(section) = ini.section(id) {
-                    let mut obj: ObjectType = ObjectType::from_ini_section_with_defaults(
-                        id,
-                        section,
-                        category,
-                        &general.jumpjet_defaults,
-                    );
+                    let mut obj: ObjectType =
+                        ObjectType::from_ini_section_with_health_text_defaults(
+                            id,
+                            section,
+                            category,
+                            &general.jumpjet_defaults,
+                            &kratos_health_text_globals,
+                        );
                     if category == ObjectCategory::Building {
                         obj.base_plan_type_index = array_index;
                     }
@@ -2072,15 +2082,18 @@ impl RuleSet {
         log::info!("SuperWeaponTypes: {} loaded", super_weapons.len());
 
         // Parse [CombatDamage] defaults (particle-system fallbacks).
-        let combat_damage: CombatDamageDefaults = ini
+        let mut combat_damage: CombatDamageDefaults = ini
             .section("CombatDamage")
             .map(CombatDamageDefaults::from_ini_section)
             .unwrap_or_default();
         let kratos_ai_attack_friendlies = ini
             .section("CombatDamage")
-            .map(
-                crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read,
-            )
+            .map(crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read)
+            .unwrap_or_default();
+        let kratos_debris = crate::rules::kratos_debris::KratosDebrisRules::read(ini);
+        let kratos_base_normal = ini
+            .section("CombatDamage")
+            .map(crate::rules::kratos_base_normal::KratosBaseNormal::read)
             .unwrap_or_default();
 
         // [CombatDamage] IonCannonWarhead, C4Warhead and CrushWarhead: the
@@ -2206,6 +2219,68 @@ impl RuleSet {
             })
             .unwrap_or_default();
 
+        // Phobos `TemplateDef.h` `parse_values` resolves each `SplashList`
+        // token through `AnimTypeClass::Find` and drops unknown names. The
+        // final animation registry is projected here, after every rules layer
+        // has merged, so resolve and canonicalize the per-warhead lists once.
+        // A present list that resolves to nothing stays `Some(Vec::new())` and
+        // does not fall back to `[CombatDamage] SplashList`.
+        let anim_type_names: std::collections::BTreeSet<String> = ini
+            .section("Animations")
+            .into_iter()
+            .flat_map(|section| section.registry_ids())
+            .map(|name| name.to_ascii_uppercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        for warhead in &mut warhead_types {
+            if let Some(list) = warhead.phobos_anim.splash_list.as_mut() {
+                *list = list
+                    .iter()
+                    .filter_map(|name| {
+                        anim_type_names
+                            .iter()
+                            .find(|valid| valid.eq_ignore_ascii_case(name))
+                            .cloned()
+                    })
+                    .collect();
+            }
+        }
+
+        // Phobos `WarheadTypeExt::Parasite.*` and the globals
+        // `[AudioVisual] Parasite.GrappleAnim` / `[CombatDamage]
+        // Parasite.DisableParticleSystem` are retained by the ordered
+        // RulesPassProcessor passes; project those live values instead of
+        // re-reading the merged INI (which would lose earlier-layer values
+        // when a later layer writes an invalid or default token).
+        general.parasite_grapple_anim = processed.parasite_grapple_anim().clone();
+        combat_damage.parasite_disable_particle_system =
+            processed.parasite_disable_particle_system();
+        for (name, particle_system, disable_particle_system, culling_target, grapple_anim) in
+            processed.warhead_parasite_states()
+        {
+            if let Some(warhead) = warhead_types
+                .iter_mut()
+                .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
+            {
+                warhead.project_parasite_state(
+                    particle_system.map(str::to_owned),
+                    disable_particle_system,
+                    culling_target,
+                    grapple_anim.map(|name| name.map(str::to_owned)),
+                );
+            }
+        }
+        // Phobos `WarheadTypeExt::Jumpjet*` is likewise retained across the
+        // ordered passes; project its final state over the merged-INI read.
+        for (name, overrides) in processed.warhead_jumpjet_states() {
+            if let Some(warhead) = warhead_types
+                .iter_mut()
+                .find(|warhead| warhead.id.eq_ignore_ascii_case(name))
+            {
+                warhead.jumpjet_override = *overrides;
+            }
+        }
+
         let mut rules = RuleSet {
             object_list,
             object_index,
@@ -2302,6 +2377,7 @@ impl RuleSet {
             ares_kept_off: false,
             phobos: false,
             kratos: false,
+            kratos_auto_from_art: false,
             npatch: false,
             npatch_fixes: false,
             ra2: false,
@@ -2353,6 +2429,8 @@ impl RuleSet {
             super_weapon_order,
             combat_damage,
             kratos_ai_attack_friendlies,
+            kratos_debris,
+            kratos_base_normal,
             bridge_warheads,
             mind_control,
             missile_spawn,
@@ -2369,13 +2447,7 @@ impl RuleSet {
             anim_type_art_read_states: Vec::new(),
             anim_type_images: Vec::new(),
             anim_type_references: Vec::new(),
-            anim_type_names: ini
-                .section("Animations")
-                .into_iter()
-                .flat_map(|section| section.registry_ids())
-                .map(|name| name.to_ascii_uppercase())
-                .filter(|name| !name.is_empty())
-                .collect(),
+            anim_type_names,
             effect_assets: crate::rules::effect_asset_catalog::EffectAssetCatalog::default(),
             voxel_assets: crate::rules::voxel_asset_catalog::VoxelAssetCatalog::default(),
             voxel_model_plan: processed.voxel_model_plan().clone(),

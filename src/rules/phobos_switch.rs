@@ -63,8 +63,16 @@
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
 //! `DecloakDamagedTargets`), local-only screen shake (`[General]
-//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), the armed building
-//! guard retry (`[General]
+//! ShakeIsLocal` and a WarheadType's `ShakeIsLocal`), warhead rocker amplitude
+//! (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride`), the parasite
+//! grapple, particle and culling overrides (`[AudioVisual]
+//! Parasite.GrappleAnim`, `[CombatDamage] Parasite.DisableParticleSystem`, and
+//! a WarheadType's `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem`,
+//! `Parasite.CullingTarget` and `Parasite.GrappleAnim`), the warhead Jumpjet
+//! overrides (a WarheadType's `JumpjetTurnRate`, `JumpjetSpeed`, `JumpjetClimb`,
+//! `JumpjetCrash`, `JumpjetHeight`, `JumpjetAccel`, `JumpjetWobbles`,
+//! `JumpjetNoWobbles` and `JumpjetDeviation`), the armed
+//! building guard retry (`[General]
 //! BuildingGuardRetryDelay` and a BuildingType's `GuardRetryDelay`), the
 //! building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's

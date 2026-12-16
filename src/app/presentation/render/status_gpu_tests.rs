@@ -1176,7 +1176,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         "{} original CountDockedSpawns6B7D50",
                         row["name"]
                     );
-                    entity.set_spawn_manager_for_test(Box::new(manager));
+                    sim.install_spawn_manager_for_test(entity.stable_id(), manager);
                 }
                 if object.passengers > 0 || object.max_number_occupants > 0 {
                     use crate::sim::passenger::{PassengerCargo, PassengerRole};
@@ -1992,6 +1992,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             scale: scale.clone(),
                             group_rectangles: 0..0,
                             group_text: 0..0,
+                            health_text_rectangles: 0..0,
+                            health_text_text: 0..0,
+                            health_text_shapes: None,
                             digital_text: Vec::new(),
                             digital_shapes: Vec::new(),
                             talk_bubble: None,

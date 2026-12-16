@@ -2446,6 +2446,7 @@ impl App {
                     | ScreenPage::MovieList
                     | ScreenPage::Replays
                     | ScreenPage::Mods
+                    | ScreenPage::PlayProfiles
                     | ScreenPage::Campaign
                     | ScreenPage::LanLobby
                     | ScreenPage::Wol
@@ -2655,7 +2656,14 @@ impl App {
                         &state.settings,
                     )
                 {
-                    crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    crate::app::input::camera::wheel_zoom(
+                        &state.platform,
+                        &state.renderer,
+                        state.frontend.chrome.screen(),
+                        state.match_state.camera_mut(),
+                        &state.settings,
+                        lines,
+                    );
                 } else if let Some(action) =
                     crate::app::presentation::sidebar_actions::wheel_notch(lines)
                 {
@@ -4010,7 +4018,14 @@ impl ApplicationHandler for App {
                             crate::app::input::chrome_input::SidebarScroll::ObserverWheel(lines),
                         );
                     } else {
-                        crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                        crate::app::input::camera::wheel_zoom(
+                            &state.platform,
+                            &state.renderer,
+                            state.frontend.chrome.screen(),
+                            state.match_state.camera_mut(),
+                            &state.settings,
+                            lines,
+                        );
                     }
                     return;
                 }
@@ -4381,7 +4396,6 @@ impl ApplicationHandler for App {
                     super::shell_play_profiles::refresh_play_profiles_page(
                         &state.config,
                         route_page == ScreenPage::PlayProfiles,
-                        &state.frontend.skirmish_shell_state,
                         &mut state.frontend.play_profiles,
                         &mut state.dialogs,
                         &state.settings,
