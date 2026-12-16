@@ -1741,6 +1741,10 @@ impl App {
     /// left over when the match ends is dropped (`input::android_back`).
     #[cfg(any(target_os = "android", target_os = "macos"))]
     fn escape_press_in_game(state: &mut AppState) {
+        if state.frontend.replays.playing() {
+            Self::return_to_replays(state);
+            return;
+        }
         if Self::in_game_menu_owns_escape(&state.match_state.menus) {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.chrome.shell_route(),
@@ -2797,6 +2801,12 @@ impl App {
             }
             Ok(super::initialize::InitializationStep::Ready(state, events)) => {
                 let mut state = *state;
+                self.canonical_dummy_guard = Some(
+                    state
+                        .process_assets
+                        .shared_cell_dummy
+                        .guard_canonical_writes(),
+                );
                 // Startup built every renderer and its shaders on this device:
                 // its API works here, and a loss from now on is play's
                 // (`persistence::startup_backend`).
@@ -3258,37 +3268,19 @@ impl ApplicationHandler for App {
             }
             return;
         }
-        if let Some(state) = self.state.as_mut() {
-            // The observer's statistics panel: runs after held-event queueing
-            // so clicks observe the in-order cursor position and never double
-            // fire on release.
-            if let WindowEvent::CursorMoved { position, .. } = &event {
-                state
-                    .match_state
-                    .observer_stats
-                    .cursor(position.x as f32, position.y as f32);
-            }
-            if let WindowEvent::MouseInput {
-                state: button_state,
-                button: winit::event::MouseButton::Left,
-                ..
-            } = &event
-                && *state.frontend.chrome.screen() == GameScreen::InGame
-                && !state.match_state.menus.is_open()
-                && state.match_state.observer_stats.active()
-            {
-                let consumed = match button_state {
-                    ElementState::Pressed => state.match_state.observer_stats.click(),
-                    ElementState::Released => state.match_state.observer_stats.release(),
-                };
-                if consumed {
-                    state.platform.window.request_redraw();
-                    return;
-                }
-            }
-        }
         let shell_capture_active = self.shell_capture.is_some();
         let hidden_run_active = self.hidden_run.is_some();
+        // Take the raw contact before either Android classic controls or the
+        // touch mapper can turn its release into a battlefield click.
+        if !shell_capture_active
+            && !hidden_run_active
+            && let WindowEvent::Touch(touch) = &event
+            && let Some(state) = self.state.as_mut()
+            && state.loading.campaign_touch(touch)
+        {
+            state.platform.window.request_redraw();
+            return;
+        }
         // Set while this call re-dispatches a touch's mouse events: those carry
         // the parked touch cursor, not the hardware pointer.
         let from_touch = self.dispatching_touch;
@@ -3638,6 +3630,34 @@ impl ApplicationHandler for App {
         }
 
         let Some(state) = &mut self.state else { return };
+        use crate::app::loading::pump::CampaignButton;
+        let consumed = match &event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => state.loading.campaign_input(
+                CampaignButton::Key(event.physical_key),
+                event.state.is_pressed(),
+                *is_synthetic || from_touch,
+                event.repeat,
+                Some(&event.logical_key),
+            ),
+            WindowEvent::MouseInput {
+                button, state: edge, ..
+            } => state.loading.campaign_input(
+                CampaignButton::Mouse(*button),
+                edge.is_pressed(),
+                from_touch,
+                false,
+                None,
+            ),
+            _ => false,
+        };
+        if consumed {
+            state.platform.window.request_redraw();
+            return;
+        }
         crate::app::state::sync_cursor_space(
             &state.renderer,
             state.frontend.chrome.screen(),
@@ -3647,13 +3667,30 @@ impl ApplicationHandler for App {
         // schedules EventClass EXIT or changes the recorded simulation. A
         // watcher's is presentation-only too: it gives no orders, Tab follows
         // the next player, Escape leaves the match and its mouse moves the
-        // view.
+        // view. Any open modal or in-game menu bypasses this branch so
+        // `route_input` handles dialogs and pause/options menus normally.
         let replay = state.match_state.match_diagnostics.is_replay_playback();
         let in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
         let watching = !replay && in_game && state.match_state.is_watching();
-        let replay_observer = replay && in_game && state.frontend.replays.playing();
+        let replay_observer = replay
+            && in_game
+            && (state.frontend.replays.playing()
+                || state
+                    .match_state
+                    .sim_runtime
+                    .runtime()
+                    .is_some_and(|rt| rt.simulation.session().replay_observer()));
         let observer_mouse = watching || replay_observer;
-        if replay || watching {
+        let modal_or_menu_open = state.match_state.menus.is_open()
+            || state.match_state.network_wait.dialog_open()
+            || crate::app::match_runtime::network_failure::pending(
+                state.frontend.chrome.screen(),
+                state.match_state.control.frame_stopped(),
+                &state.match_state.sim_runtime,
+            )
+            || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
+            || state.frontend.main_menu.keyboard_dialog().is_some();
+        if (replay || watching) && !modal_or_menu_open {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {
                     event_loop.exit();
@@ -3675,6 +3712,25 @@ impl ApplicationHandler for App {
                             state.frontend.chrome.shell_route(),
                             state.frontend.chrome.screen(),
                         );
+                        // Global window chords (Alt+Enter fullscreen,
+                        // Ctrl+Alt+F performance overlay, Ctrl+Alt+G thread
+                        // stats, Ctrl+Alt+L / ScrollLock cursor lock) run ahead
+                        // of viewer keys, just as in `route_input`.
+                        if Self::window_key(
+                            &mut state.platform,
+                            &mut state.renderer,
+                            &state.diag,
+                            &mut state.frontend,
+                            &mut state.maps,
+                            &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
+                            &mut state.strings,
+                            &state.settings,
+                            event,
+                        ) {
+                            return;
+                        }
                         if watching {
                             // An open IME composition owns pressed keys (`app::input::ime`).
                             if pressed && state.platform.ime.composing() {
@@ -3705,21 +3761,56 @@ impl ApplicationHandler for App {
                                 return;
                             }
                         }
-                        // The observer's statistics tables (F1-F9, no
-                        // modifier) while this game watches its match.
-                        if in_game
-                            && !state.match_state.menus.is_open()
-                            && pressed
-                            && !event.repeat
-                            && state.platform.modifiers.live().is_empty()
-                            && state.match_state.observer_stats.key(code)
-                        {
-                            state.platform.window.request_redraw();
-                            return;
+                        if in_game && pressed && !event.repeat {
+                            let unmodified = event.key_without_modifiers();
+                            let logical = crate::app::input::hotkeys::binding_logical_key(
+                                &event.logical_key,
+                                &unmodified,
+                                event.location,
+                            );
+                            let resolution = state
+                                .match_state
+                                .input
+                                .hotkey_bindings()
+                                .resolve_event(
+                                    logical,
+                                    event.location,
+                                    state.platform.modifiers.live(),
+                                );
+                            if let Some(command) =
+                                crate::app::in_game_dispatch::hotkeys::viewer_presentation_command(
+                                    resolution,
+                                )
+                            {
+                                crate::app::in_game_dispatch::hotkeys::dispatch_retail_hotkey(
+                                    &mut state.platform,
+                                    &state.config,
+                                    &mut state.renderer,
+                                    &state.diag,
+                                    &mut state.shell_art,
+                                    &mut state.frontend,
+                                    &mut state.dialogs,
+                                    &state.shell_layout,
+                                    &mut state.maps,
+                                    &mut state.match_state,
+                                    rules_source,
+                                    &state.shell_rules,
+                                    &state.process_assets,
+                                    &mut state.strings,
+                                    &mut state.audio,
+                                    &state.persistence,
+                                    &mut state.settings,
+                                    command,
+                                );
+                                state.platform.window.request_redraw();
+                                return;
+                            }
                         }
+                        let plain_key = !pressed || state.platform.modifiers.live().is_empty();
                         if code == KeyCode::Escape
                             && pressed
                             && !event.repeat
+                            && state.platform.modifiers.live().is_empty()
                             && in_game
                             && crate::app::ui_modules::key_escape(
                                 &mut state.match_state.ui_modules,
@@ -3728,13 +3819,14 @@ impl ApplicationHandler for App {
                         {
                             // Esc dismissed a client module's node before
                             // the viewer's own Esc (RFC 0001 section 10).
-                        } else if replay && code == KeyCode::Escape {
+                        } else if replay && code == KeyCode::Escape && plain_key {
                             if pressed && !event.repeat && state.frontend.replays.playing() {
                                 Self::return_to_replays(state);
                             } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
                             }
                         } else if watching
+                            && plain_key
                             && crate::app::input_driver::watching_key(
                                 &state.platform,
                                 &mut state.match_state,
@@ -3746,7 +3838,7 @@ impl ApplicationHandler for App {
                                 event.repeat,
                             )
                         {
-                            // Escape and Tab are the watcher's own.
+                            // Unmodified Escape and Tab are the watcher's own.
                         } else if matches!(
                             code,
                             KeyCode::ArrowLeft
@@ -3789,6 +3881,25 @@ impl ApplicationHandler for App {
                         position.x as f32,
                         position.y as f32,
                     );
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    );
+                    let frontend_view = state
+                        .frontend
+                        .presentation_view(state.match_state.session_mode());
+                    crate::app::input::tooltips::on_mouse_move(
+                        &state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &state.diag,
+                        frontend_view,
+                        &mut state.match_state.presentation_mut(),
+                        rules_source,
+                        &state.shell_rules,
+                        &state.strings,
+                        &state.settings,
+                    );
                     // Client module nodes take a viewer's pointer too.
                     if *state.frontend.chrome.screen() == GameScreen::InGame {
                         crate::app::ui_modules::pointer_moved(
@@ -3805,12 +3916,16 @@ impl ApplicationHandler for App {
                     return;
                 }
                 // Client module nodes take a viewer's buttons first, then the
-                // observer's sidebar, camera and minimap controls.
+                // observer's sidebar scroll arrows, camera and minimap controls.
                 WindowEvent::MouseInput {
                     state: button_state,
                     button,
                     ..
                 } => {
+                    crate::app::input::tooltips::on_button_event(
+                        &state.diag,
+                        &mut state.match_state.presentation_mut(),
+                    );
                     if observer_mouse && button_state.is_pressed() {
                         state
                             .platform
@@ -3829,27 +3944,26 @@ impl ApplicationHandler for App {
                         button_state.is_pressed(),
                     ) && observer_mouse
                     {
-                        if state.frontend.replays.playing()
-                            && crate::app::in_game_dispatch::chrome_mouse_button(
-                                &mut state.platform,
-                                &state.config,
-                                &mut state.renderer,
-                                &mut state.diag,
-                                &mut state.shell_art,
-                                &mut state.frontend,
-                                &mut state.dialogs,
-                                &state.shell_layout,
-                                &mut state.maps,
-                                &mut state.match_state,
-                                &state.shell_rules,
-                                &state.process_assets,
-                                &mut state.strings,
-                                &mut state.audio,
-                                &mut state.persistence,
-                                &mut state.settings,
-                                *button,
-                                button_state.is_pressed(),
-                            ) == crate::app::input::chrome_input::ChromeRoute::Consumed
+                        if crate::app::in_game_dispatch::chrome_mouse_button(
+                            &mut state.platform,
+                            &state.config,
+                            &mut state.renderer,
+                            &mut state.diag,
+                            &mut state.shell_art,
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
+                            &mut state.maps,
+                            &mut state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &mut state.strings,
+                            &mut state.audio,
+                            &mut state.persistence,
+                            &mut state.settings,
+                            *button,
+                            button_state.is_pressed(),
+                        ) == crate::app::input::chrome_input::ChromeRoute::Consumed
                         {
                             return;
                         }
@@ -3878,7 +3992,7 @@ impl ApplicationHandler for App {
                             (position.y as f32 / 30.0).clamp(-3.0, 3.0)
                         }
                     };
-                    if replay_observer {
+                    if observer_mouse {
                         let frontend_view = state
                             .frontend
                             .presentation_view(state.match_state.session_mode());
@@ -4231,6 +4345,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(active) => {
+                if !active {
+                    state.loading.clear_campaign_focus_buttons();
+                }
                 #[cfg(target_os = "horizon")]
                 if !active {
                     crate::app::input::ime::cancel_pointer(&mut state.platform.ime);
@@ -4613,7 +4730,9 @@ impl ApplicationHandler for App {
             // of the render path and clears it when the menus are up.
             #[cfg(target_os = "macos")]
             {
-                let in_match = *state.frontend.chrome.screen() == GameScreen::InGame;
+                let in_match = *state.frontend.chrome.screen() == GameScreen::InGame
+                    && !(state.match_state.match_diagnostics.is_replay_playback()
+                        && !state.frontend.replays.playing());
                 state.platform.quit_guard.set_in_match(in_match);
                 if state.platform.quit_guard.take_quit_request() && in_match {
                     Self::escape_press_in_game(state);
@@ -5206,6 +5325,7 @@ impl ApplicationHandler for App {
                     &state.diag.frame_step,
                     &state.frontend,
                     &state.match_state,
+                    &state.persistence,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 );
                 event_loop.set_control_flow(if deferred || watcher_has_backlog {
@@ -5297,6 +5417,7 @@ impl ApplicationHandler for App {
                         &state.diag.frame_step,
                         &state.frontend,
                         &state.match_state,
+                        &state.persistence,
                         crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                     );
                     event_loop.set_control_flow(if watcher_has_backlog {
@@ -5332,6 +5453,7 @@ impl ApplicationHandler for App {
                     &state.diag.frame_step,
                     &state.frontend,
                     &state.match_state,
+                    &state.persistence,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 );
                 let pass = (watcher_has_backlog
@@ -5352,6 +5474,7 @@ impl ApplicationHandler for App {
                             &state.diag.frame_step,
                             &state.frontend,
                             &state.match_state,
+                            &state.persistence,
                             crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                         );
                         if watcher_still_has_backlog {

@@ -87,9 +87,6 @@ pub(crate) struct MatchState {
     /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
     /// serialized or admitted in online play.
     pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
-    /// The observer's statistics panel while this game watches its match
-    /// or plays a replay (`app::observer_stats`).
-    pub(crate) observer_stats: crate::app::observer_stats::ObserverStats,
 }
 
 /// Closed owner for the active map's `[Basic]` and `[Ranking]` sections, source,
@@ -932,6 +929,9 @@ impl MatchState {
         owner: &str,
         payload: crate::sim::command::Command,
     ) -> Option<u64> {
+        if self.is_watching() {
+            return None;
+        }
         crate::app::input::commands::try_schedule_command(
             &mut self.sim_runtime,
             &self.match_diagnostics,
@@ -1410,7 +1410,7 @@ impl MatchState {
             return;
         };
         let sim = &runtime.simulation;
-        let local = if sim.session().replay_observer() || sim.session().watcher_observes() {
+        let local = if sim.session().is_observer_view() {
             None
         } else {
             scenario_local_owner(sim)

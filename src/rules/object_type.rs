@@ -36,8 +36,12 @@ use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
+mod phobos_drop_pod;
 mod queries;
 mod reader;
+
+pub use phobos_drop_pod::PhobosDropPod;
+pub use phobos_drop_pod::ResolvedDropPod;
 
 use crate::rules::threat_coefficients;
 
@@ -3286,6 +3290,17 @@ pub struct ObjectType {
     /// `DebrisMaximums=` CSV, positionally paired with `debris_types`: the cap
     /// on how many of each type may be thrown. 36 stock sections.
     pub debris_maximums: Vec<i32>,
+    /// Phobos `TechnoTypeExt::DebrisMinimums` (`DebrisMinimums=` CSV,
+    /// positionally paired with `debris_maximums`): the floor on how many of
+    /// each type a limited pass throws. Missing entries repeat the last
+    /// minimum, or zero when no minimum was supplied.
+    pub debris_minimums: Vec<i32>,
+    /// Phobos `TechnoTypeExt::DebrisTypes_Limit` (`DebrisTypes.Limit=`, nullable):
+    /// one pass over `debris_types` instead of the stock restart, so a type can
+    /// never throw more than its pair allows. Unset defaults to
+    /// `min(DebrisTypes.Count, DebrisMaximums.Count) > 1`, evaluated where the
+    /// block runs because the two lists are read separately.
+    pub debris_types_limit: Option<bool>,
     /// `DebrisAnims=` CSV of `[Animations]` ids — the SHP half of the debris a
     /// death throws, as distinct from the VXL half above. 166 stock sections,
     /// all of them `[BuildingTypes]`.
@@ -3454,6 +3469,8 @@ pub struct ObjectType {
     /// Phobos `FactoryPlant.MaxCount=`: how many buildings of this type may
     /// contribute, `-1` (the default) for no limit.
     factory_plant_max_count: i32,
+    /// Phobos `DroppodTypeClass` overrides for a non-Building type.
+    pub phobos_drop_pod: PhobosDropPod,
 }
 
 /// One entry of the native ability table.

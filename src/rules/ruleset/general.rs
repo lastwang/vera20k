@@ -4,6 +4,7 @@
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::object_type::AircraftEdgeMode;
+use crate::rules::phobos_shields::{AffectedHouse, read_affected_house};
 use crate::rules::phobos_switch::phobos_read;
 use crate::rules::targeting_delay::{TargetingDelayGlobals, TargetingDelayKind};
 use crate::util::fixed_math::SimFixed;
@@ -115,6 +116,24 @@ pub struct GeneralRules {
     /// current facing. Default true. A BuildingType's ART key of the same name
     /// overrides it.
     pub aircraft_docking_dir_default_to_pose_dir: bool,
+    /// Phobos `[AudioVisual] RadialIndicatorVisibility=`: which houses see a
+    /// building's range ring besides its owner (`RulesExt` Body.h:209,
+    /// Body.cpp:173; default Allies). The building hook is
+    /// `BuildingClass_DrawRadialIndicator_Visibility @ 0x00456776`.
+    pub radial_indicator_visibility: AffectedHouse,
+    /// Phobos `[General] AllowDeployControlledMCV=`: whether a mind-controlled
+    /// MCV may deploy and a mind-controlled Construction Yard may repack
+    /// (`RulesExt` Body.h:164, Body.cpp:249; default false). The stock gates
+    /// are `UnitClass::CanDeploySlashUnload @ 0x00700ED0` and
+    /// `BuildingClass::IsControllable @ 0x0044F614`; the deploy transaction
+    /// moves the control link to the new object (`Hooks.DeploysInto.cpp:21`).
+    pub allow_deploy_controlled_mcv: bool,
+    /// Phobos `[General] AircraftWeapon.KickOutPassengers=`: default `true`.
+    /// An aircraft firing a weapon whose `KickOutPassengers=` is unset drops a
+    /// passenger first only while this holds (`Ext/Rules/Body.h:191`,
+    /// `Body.cpp:275`; the aircraft hook is
+    /// `AircraftClass_Fire_KickOutPassengers @ 0x00415EEE`).
+    pub aircraft_weapon_kick_out_passengers: bool,
     /// Rules+48, constructor6656BD zero; AudioVisual669272..66929B reads
     /// DeployDir with ReadInteger5276D0 then wrapping SHL5, after PoseDir.
     /// Jumpjet54C765 takes the low byte; retain the raw signed stored dword.
@@ -2108,6 +2127,18 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] ShakeIsLocal` (`RulesExt`, default false): the
+    /// fallback for a warhead's `Nullable<bool>` when the warhead section
+    /// leaves it unset. When true, a detonation outside the local tactical
+    /// view skips screen shake and its Main RNG draws. Read in every build
+    /// through the Phobos switch.
+    pub shake_is_local: bool,
+    /// Phobos `[General] Debris.Conventional` (`RulesExt`, default false):
+    /// the fallback for a warhead's `Nullable<bool>` `Debris.Conventional=`
+    /// when that section leaves it unset. While true, a detonation on a water
+    /// cell skips the warhead's debris block before its budget draw. Read in
+    /// every build through the Phobos switch and applied only while it is on.
+    pub debris_conventional: bool,
     /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
     /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
     /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
@@ -2130,7 +2161,6 @@ pub struct GeneralRules {
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
-    #[cfg(feature = "phobos")]
     pub rof_random_delay: crate::rules::ini_value::PartialIntPair,
     /// `[AI] AIForcePredictionFudge=`, the signed DynamicVector at `Rules+0x9A8`
     /// (items `+0x9AC`) indexed Hard/Normal/Easy by the House difficulty:
@@ -2452,6 +2482,9 @@ impl Default for GeneralRules {
             pose_dir_production_override: None,
             pose_dir_field_override: None,
             aircraft_docking_dir_default_to_pose_dir: true,
+            radial_indicator_visibility: AffectedHouse::ALLIES,
+            allow_deploy_controlled_mcv: false,
+            aircraft_weapon_kick_out_passengers: true,
             deploy_dir: 0,
             scroll_multiplier: 0.07,
             // RulesClass__Constructor @ 0x00665650 writes the double
@@ -2937,10 +2970,11 @@ impl Default for GeneralRules {
             secondary_fire_sequence_land_only: true,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            shake_is_local: false,
+            debris_conventional: false,
             building_start_facing: 0,
             building_start_facing_random: false,
             disable_overoptimization_in_targeting: false,
-            #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
                 high: 2,
@@ -3454,6 +3488,16 @@ impl GeneralRules {
                 defaults.aircraft_docking_dir_default_to_pose_dir,
             )
         });
+        // Phobos `RulesExt` `[AudioVisual] RadialIndicatorVisibility=`,
+        // default Allies. A stock game authors no key and keeps its own-ring
+        // presentation through the Phobos switch in the presentation query.
+        let radial_indicator_visibility = phobos_read(|| {
+            read_affected_house(
+                &audio_visual,
+                "RadialIndicatorVisibility",
+                defaults.radial_indicator_visibility,
+            )
+        });
         let deploy_dir = audio_visual
             .read_int("DeployDir", defaults.deploy_dir >> 5)
             .wrapping_shl(5);
@@ -3634,6 +3678,7 @@ impl GeneralRules {
                 pose_dir_production_override,
                 pose_dir_field_override,
                 aircraft_docking_dir_default_to_pose_dir,
+                radial_indicator_visibility,
                 deploy_dir,
                 iq_production,
                 iq_harvester,
@@ -3728,6 +3773,19 @@ impl GeneralRules {
             pose_dir_production_override,
             pose_dir_field_override,
             aircraft_docking_dir_default_to_pose_dir,
+            radial_indicator_visibility,
+            allow_deploy_controlled_mcv: phobos_read(|| {
+                general.read_bool(
+                    "AllowDeployControlledMCV",
+                    defaults.allow_deploy_controlled_mcv,
+                )
+            }),
+            aircraft_weapon_kick_out_passengers: phobos_read(|| {
+                general.read_bool(
+                    "AircraftWeapon.KickOutPassengers",
+                    defaults.aircraft_weapon_kick_out_passengers,
+                )
+            }),
             deploy_dir,
             max_waypoint_path_length: general
                 .read_int("MaxWaypointPathLength", defaults.max_waypoint_path_length),
@@ -4619,6 +4677,12 @@ impl GeneralRules {
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),
+            shake_is_local: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("ShakeIsLocal", false)
+            }),
+            debris_conventional: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("Debris.Conventional", false)
+            }),
             building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_int("BuildingStartFacing", 0)
             }),
@@ -4628,8 +4692,7 @@ impl GeneralRules {
             disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DisableOveroptimizationInTargeting", false)
             }),
-            #[cfg(feature = "phobos")]
-            rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
+            rof_random_delay: crate::rules::phobos_switch::phobos_read(|| {
                 combat_damage.read_ares_partial_int_pair(
                     "ROF.RandomDelay",
                     crate::rules::ini_value::PartialIntPair {

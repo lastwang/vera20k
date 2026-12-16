@@ -127,6 +127,7 @@ pub mod attach_effect;
 pub mod building_select_bracket;
 pub mod digital_display;
 pub mod insignia_type;
+pub mod kratos_ai_attack_friendlies;
 pub mod kratos_crawling_flh;
 pub mod kratos_freeze;
 pub mod kratos_switch;
@@ -151,6 +152,9 @@ mod phobos_explodes_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_sell_buildup_tests.rs"]
 mod phobos_sell_buildup_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_voxel_debris_tests.rs"]
+mod phobos_voxel_debris_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_parasite_water_exit_tests.rs"]
 mod phobos_parasite_water_exit_tests;
@@ -293,6 +297,8 @@ pub(crate) mod weapon_offsets;
 pub use ini_parser::ini_value;
 pub mod audio_sources;
 pub mod jumpjet_params;
+#[cfg(all(test, tests_rules_a_n))]
+mod kratos_ai_attack_friendlies_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_crawling_flh_tests;
 #[cfg(all(test, tests_rules_a_n))]

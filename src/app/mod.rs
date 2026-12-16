@@ -68,8 +68,6 @@ pub(crate) use vera20k_app_leaf::app::display_target;
 pub(crate) use vera20k_app_leaf::app::external_launch;
 mod frame;
 pub mod frontend;
-/// The observer's statistics panel (OpenRA's observer UI).
-pub(crate) mod observer_stats;
 use vera20k_app_leaf::app::game_data_check;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod graphics_lost;
@@ -240,6 +238,10 @@ pub(crate) use state::{
 /// Top-level application. Implements winit's ApplicationHandler.
 pub struct App {
     state: Option<AppState>,
+    /// Armed once `AppState` is installed on the client thread so unattached
+    /// canonical writes to the process fallback cell cannot silently diverge
+    /// multiplayer state.
+    canonical_dummy_guard: Option<crate::map::resolved_terrain::CanonicalWriteGuard>,
     pending_initialization: Option<initialize::InitializationJob>,
     shell_capture:
         hidden_run::DesktopRun<crate::app::diagnostics::shell_capture::ShellCaptureSession>,
@@ -324,6 +326,7 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            canonical_dummy_guard: None,
             pending_initialization: None,
             shell_capture: hidden_run::DesktopRun::NONE,
             hidden_run: hidden_run::DesktopRun::NONE,
@@ -352,6 +355,7 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            canonical_dummy_guard: None,
             pending_initialization: None,
             shell_capture: hidden_run::DesktopRun::new(
                 crate::app::diagnostics::shell_capture::ShellCaptureSession::new(request),
@@ -382,6 +386,7 @@ impl App {
     ) -> Self {
         Self {
             state: None,
+            canonical_dummy_guard: None,
             pending_initialization: None,
             shell_capture: hidden_run::DesktopRun::NONE,
             hidden_run: hidden_run::DesktopRun::new(hidden_run::HiddenRun::Capture(Box::new(
@@ -413,6 +418,7 @@ impl App {
     pub fn new_map_picture(request: crate::app::map_picture::MapPictureRequest) -> Self {
         Self {
             state: None,
+            canonical_dummy_guard: None,
             pending_initialization: None,
             shell_capture: hidden_run::DesktopRun::NONE,
             hidden_run: hidden_run::DesktopRun::new(hidden_run::HiddenRun::Picture(Box::new(

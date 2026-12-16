@@ -70,6 +70,12 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if !rules.phobos {
+            rules.phobos_visuals = Default::default();
+            for terrain in rules.terrain_object_types.values_mut() {
+                terrain.minimap_color = None;
+            }
+        }
         if rules.phobos
             && !rules
                 .warheads
@@ -440,6 +446,11 @@ impl RuleSet {
             }
         }
         // The retained canopy key can enable Ares in a stock-way game too.
+        for (category, name, drop_pod) in processed.techno_phobos_drop_pod_states() {
+            if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.object_list[handle.0 as usize].project_phobos_drop_pod(drop_pod.clone());
+            }
+        }
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = rules.object_category_index.get(category, name) {
                 rules.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
@@ -1815,6 +1826,7 @@ impl RuleSet {
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
         let phobos_globals = crate::rules::phobos_globals::PhobosGlobals::from_ini(ini);
+        let phobos_visuals = crate::rules::phobos_globals::PhobosVisuals::from_ini(ini);
         let side_sw_sidebar_art: Vec<
             crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt,
         > = country_side_registry
@@ -2064,6 +2076,12 @@ impl RuleSet {
             .section("CombatDamage")
             .map(CombatDamageDefaults::from_ini_section)
             .unwrap_or_default();
+        let kratos_ai_attack_friendlies = ini
+            .section("CombatDamage")
+            .map(
+                crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies::read,
+            )
+            .unwrap_or_default();
 
         // [CombatDamage] IonCannonWarhead, C4Warhead and CrushWarhead: the
         // ordered Process owner's, published by from_processed_rules.
@@ -2227,6 +2245,7 @@ impl RuleSet {
             power_plant_enhancer,
             phobos_airburst,
             phobos_globals,
+            phobos_visuals,
             side_sw_sidebar_art,
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,
@@ -2333,6 +2352,7 @@ impl RuleSet {
             super_weapons,
             super_weapon_order,
             combat_damage,
+            kratos_ai_attack_friendlies,
             bridge_warheads,
             mind_control,
             missile_spawn,
@@ -2642,6 +2662,17 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    #[test]
+    fn disabling_phobos_keeps_the_stock_voxel_light_and_shadow_scale() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=no\n[AudioVisual]\nAirShadowBaseScale=0.25\n\
+             HeightShadowScaling=yes\nUseFixedVoxelLighting=yes\nVoxelLightSource=1,2,3\n",
+        ))
+        .unwrap();
+        assert!(!rules.phobos());
+        assert_eq!(rules.phobos_visuals, Default::default());
     }
 
     /// Phobos re-enables `[JumpjetControls]` as the TechnoType seed. With the

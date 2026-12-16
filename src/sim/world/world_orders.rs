@@ -1608,42 +1608,31 @@ pub fn entry_click_action_with(
         }
         EntityCategory::Infantry => {
             let target_obj = interner.object_type(target.type_ref(), rules)?;
-            if target.category() == EntityCategory::Structure
+            if rules.phobos()
+                && target.category() == EntityCategory::Structure
                 && target_obj.grinding
                 && control.can_order(actor.owner())
             {
-                if rules.phobos() {
-                    // Phobos 0x51F0AF: the grinder row runs before the
-                    // passenger row and needs an allied target, no warp and
-                    // no 1x1-with-undeploy exclusion (the hook removes the
-                    // stock IsStrange gate). It answers for Select, or for
-                    // another base action when Grinding.AllowAllies is set.
-                    if target_status.is_warped_out() {
-                        return Some(EntryClickAction::NoEnter);
-                    }
-                    if alliances.is_allied(interner, actor.owner(), target.owner())
-                        && (target_obj.grinding_allow_allies || select)
-                    {
-                        return Some(
-                            if crate::sim::building_entry::can_grind_techno(
-                                entities, interner, alliances, target_id, actor_id, rules,
-                            ) {
-                                EntryClickAction::Grind
-                            } else {
-                                EntryClickAction::NoEnter
-                            },
-                        );
-                    }
-                } else if select && !target_obj.is_1x1_with_undeploy() {
-                    // Stock 0x51F0AF answers Grind only for the current
-                    // player's own building. Other owners answer NoEnter; a
-                    // 1x1-with-undeploy target falls through to its passenger
-                    // row.
-                    return Some(if control.native_current_player(target.owner()) {
-                        EntryClickAction::Grind
-                    } else {
-                        EntryClickAction::NoEnter
-                    });
+                // Phobos 0x51F0AF: the grinder row runs before the passenger
+                // row and needs an allied target, no warp and no
+                // 1x1-with-undeploy exclusion (the hook removes the stock
+                // IsStrange gate). It answers for Select, or for another base
+                // action when Grinding.AllowAllies is set.
+                if target_status.is_warped_out() {
+                    return Some(EntryClickAction::NoEnter);
+                }
+                if alliances.is_allied(interner, actor.owner(), target.owner())
+                    && (target_obj.grinding_allow_allies || select)
+                {
+                    return Some(
+                        if crate::sim::building_entry::can_grind_techno(
+                            entities, interner, alliances, target_id, actor_id, rules,
+                        ) {
+                            EntryClickAction::Grind
+                        } else {
+                            EntryClickAction::NoEnter
+                        },
+                    );
                 }
             }
             if let Some(action) = passenger_click_action(
@@ -1669,11 +1658,7 @@ pub fn entry_click_action_with(
                 && control.can_order(actor.owner())
                 && !target_obj.is_1x1_with_undeploy())
             .then(|| {
-                // Phobos 0x51F0AF: a Grinding target the grinder admits (and
-                // the owner/alliance lists permit) answers Grind; otherwise
-                // NoEnter. The target owner no longer has to be controllable
-                // by the local player, so an ally's grinder can be entered.
-                if target_obj.grinding {
+                if rules.phobos() && target_obj.grinding {
                     if alliances.is_allied(interner, actor.owner(), target.owner())
                         && crate::sim::building_entry::can_grind_techno(
                             entities, interner, alliances, target_id, actor_id, rules,
@@ -2168,8 +2153,9 @@ impl Simulation {
         &self,
         yard: &GameEntity,
         control: Option<&ControlProjection<'_>>,
+        rules: &RuleSet,
     ) -> bool {
-        can_redeploy_construction_yard_from_input(&self.session, &self.houses, yard, control)
+        can_redeploy_construction_yard_from_input(&self.session, &self.houses, yard, control, rules)
     }
 }
 
@@ -2181,6 +2167,7 @@ pub fn can_redeploy_construction_yard_from_input(
     houses: &Houses,
     yard: &GameEntity,
     control: Option<&ControlProjection<'_>>,
+    rules: &RuleSet,
 ) -> bool {
     session.rule_policy().allows_construction_yard_redeploy()
         && construction_yard_redeploy_core_gate(
@@ -2188,6 +2175,7 @@ pub fn can_redeploy_construction_yard_from_input(
             yard,
             owner_is_human(session, houses, yard.owner())
                 || control.is_some_and(|view| view.has_delegated_full_control(yard.owner())),
+            rules,
         )
 }
 
@@ -2339,7 +2327,7 @@ fn techno_controllable_for(
             return true;
         }
         if object.construction_yard
-            && !can_redeploy_construction_yard_from_input(session, houses, actor, control)
+            && !can_redeploy_construction_yard_from_input(session, houses, actor, control, rules)
         {
             return false;
         }

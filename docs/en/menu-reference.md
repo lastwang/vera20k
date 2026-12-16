@@ -39,7 +39,7 @@ Launch
     │   │   ├─ Checkboxes: Short Game, MCV Repacks, Crates Appear, Super Weapons, Build Off Ally
     │   │   │     【all of the above in [Skirmish]; the rows in SkirmishSetups.ini】
     │   │   ├─ Optional setup helpers (shown in `Full` mode or when enabled by a [Play Profile](play-profiles.md) `lobby-tools` group / pin):
-    │   │   │     Quick Team Setup list (Team Starts, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams),
+    │   │   │     Quick Team Setup list (Team Starts, Assign AI starts in order, Team Colors, Balance teams, Players vs AI, AIs in 2/3/4 teams, No teams),
     │   │   │     Bulk Seat Actions list (Fill with AI, Open closed seats, Remove all AI),
     │   │   │     Profile list (`Profile: <active>`), Setups button, and wide Switch Layout button;
     │   │   │     row numbers appear when the player roster scrolls past 8 rows
@@ -135,6 +135,12 @@ Launch
 High refresh rate in battle is off by default. Turn it on in Display or set `HighRefreshRateInBattle=yes` under `[VERA]` in `VERA.INI`. With VSync on or off, the battlefield can draw at the monitor's refresh rate when drawing is fast enough. This can make unit movement smoother and use more GPU time.
 
 Set `GroupCreditsDigits=yes` under `[VERA]` in `VERA.INI` to group the sidebar money counter in threes (for example, `12 345 678`). The setting defaults to `no`.
+
+The following campaign options in `[VERA]` in `VERA.INI` all default to `no`:
+
+- `CampaignWideLayout=yes` places the objectives beside the mission artwork with a glass progress bar on 16:9 displays. Original Shape, incompatible artwork or text that does not fit keeps the classic layout.
+- `CampaignFactionColors=yes` uses fixed faction colors for the wide screen, campaign trigger messages and the player's credits. This overrides the mod's side message color (`MessageTextColor=`). Explicit script colors take precedence. Digit grouping remains independent.
+- `CampaignWaitForInput=yes` waits for a key press, mouse click or tap after loading a new offline single-player campaign mission with the wide layout active. Network and co-op games, spectators, replays and saved-game loads start as usual.
 
 On Windows, the Display page's Graphics API list, or `GraphicsAPI=` under `[VERA]` in `VERA.INI`, picks the renderer for the next start: `opengl` starts in OpenGL compatibility mode, and `vulkan` or `dx12` asks for that API alone. If the API you name cannot start, the game says so in a box and starts on another, skipping one that failed at an earlier start. The default, `auto`, lets the game choose. If a Vulkan or DirectX 12 startup hangs or loses the graphics device, the next automatic start tries the other API and records the failure in `GraphicsLostAtStart.txt` beside `VERA.INI`. If neither API finds a hardware GPU, the game tries OpenGL. On a Mac whose graphics driver cannot build some of the game's shaders, as on some older Intel graphics, the game draws the way OpenGL compatibility mode does, by itself. The `WGPU_BACKEND` environment variable takes precedence. The Language list above writes `[VERA] Language=`, which you can also edit by hand.
 

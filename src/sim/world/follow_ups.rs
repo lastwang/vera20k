@@ -647,6 +647,8 @@ pub(crate) enum CallFollowUp {
     SpawnOwnedAnim {
         type_name: InternedId,
         coord: crate::sim::anim_class::AnimWorldCoord,
+        /// `new AnimClass(..., delay, 1, 0x600, 0, 0)`'s delay.
+        delay: u16,
         owner_house: InternedId,
         owner_object: Option<u64>,
         invoker: Option<u64>,
@@ -1392,11 +1394,7 @@ impl Simulation {
     /// that one's call. A note whose unit or target an earlier note killed
     /// is skipped (the dead rule).
     #[inline]
-    pub fn apply_call_follow_ups(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub fn apply_call_follow_ups(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
         if !self.substrate.call_follow_ups.is_empty() {
             self.apply_left_call_follow_ups(rules, frame_effects);
         }
@@ -1523,7 +1521,22 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::Damage(note) => self.commit_damage_note(note, rules, frame_effects),
-                CallFollowUp::Light(request) => self.combat_light_requests.emit(request),
+                CallFollowUp::Light(request) => {
+                    let chance_passes = match request {
+                        crate::sim::combat::CombatLightRequest::Impact { warhead_ref, .. } => {
+                            let warhead = self.interner.warhead_type(warhead_ref, rules);
+                            crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                                rules.phobos(),
+                                warhead,
+                                &mut self.main_rng,
+                            )
+                        }
+                        _ => true,
+                    };
+                    if chance_passes {
+                        self.combat_light_requests.emit(request);
+                    }
+                }
                 CallFollowUp::Tag(note) => self.raise_tag_note(note, rules, frame_effects),
                 CallFollowUp::SelectTail { id } => {
                     techno_select_voice(
@@ -1923,6 +1936,7 @@ impl Simulation {
                 CallFollowUp::SpawnOwnedAnim {
                     type_name,
                     coord,
+                    delay,
                     owner_house,
                     owner_object,
                     invoker,
@@ -1931,6 +1945,8 @@ impl Simulation {
                         rules,
                         type_name,
                         coord,
+                        delay,
+                        0x600,
                         owner_house,
                         owner_object,
                         invoker,
