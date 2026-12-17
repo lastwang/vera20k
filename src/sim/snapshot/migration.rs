@@ -594,6 +594,13 @@ pub(super) const PROCESSED_TYPE_WARHEAD_JUMPJET: (&str, &[&str]) =
 /// `JumpjetOverride::default()` as the codec writes it: nine `None` fields.
 pub(super) const JUMPJET_DEFAULT_READ: &[u8] = &[0; 9];
 
+// The Kratos aircraft-attitude writer stores the per-aircraft automatic pitch
+// state (`GameEntity::attachments.kratos_aircraft_attitude`). Every earlier
+// writer lacked the field; the absent `Option` tag byte zero decodes as `None`.
+const KRATOS_AIRCRAFT_ATTITUDE: u32 = 0xE752_322A;
+pub(super) const KRATOS_AIRCRAFT_ATTITUDE_FIELD: (&str, &[&str]) =
+    ("GameEntity", &["kratos_aircraft_attitude"]);
+
 // The Phobos mind-control threat-delay writer stores the absolute frame
 // through which a victim's original side ignores it as an automatic target
 // (`MindControlLink::controlled_threat_frame`). Every earlier writer lacked the
@@ -624,6 +631,15 @@ pub(super) const ANIM_DETACHED_REPORT_FIELD: (&str, &[&str]) =
     ("AnimTypeReferences", &["detached_report"]);
 // The combined writer stores both the attach fields and `detached_report`.
 const PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED: u32 = 0xB77B_FB4D;
+// The shield transfer-state writer stores whether a live shield came from
+// `Shield.AttachTypes` (default for `AllowTransfer`) and the original shield
+// parked while the object's type has no shield. Older writers kept neither:
+// every old shield transfers by default, matching their single hardcoded
+// `attached` answer, and no parked shield exists.
+const PHOBOS_SHIELD_TRANSFER_STATE: u32 = 0xECAC_4C4A;
+pub(super) const SHIELD_ATTACHED_FIELD: (&str, &[&str]) = ("ShieldState", &["attached"]);
+pub(super) const SELDOM_SAVED_SHIELD_FIELD: (&str, &[&str]) = ("Seldom", &["saved_shield"]);
+pub(super) const SHIELD_ATTACHED_LEGACY: &[u8] = &[1];
 const BEFORE_CLASSIFIED_CAMEOS: &[(&str, &str)] = &[
     CAMEO_CLASS,
     SCOPED_CAMEO,
@@ -663,7 +679,7 @@ const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
 const ANIM_IS_VEINS: (&str, &[&str]) = ("AnimRuntime", &["is_veins"]);
 const TERRAIN_VEIN_ATTACHED: (&str, &[&str]) = ("TerrainObjectStore", &["vein_anim_attached"]);
 /// An absent `Option`: `None`.
-const NONE_OPTION: &[u8] = &[0];
+pub(super) const NONE_OPTION: &[u8] = &[0];
 /// An empty `BTreeMap`/`BTreeSet`: one zero length.
 const EMPTY_MAP: &[u8] = &[0; 8];
 /// `XXICON.SHP` as the codec writes a `String`: an eight-byte length followed
@@ -746,7 +762,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+        && snapshot_layout() == KRATOS_AIRCRAFT_ATTITUDE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2790,7 +2806,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_PARASITE
         | PHOBOS_JUMPJET_OVERRIDES
         | PHOBOS_ANIM_WEAPON_ATTACH
-        | PHOBOS_ANIM_CRATER_DETACHED_REPORT => &[],
+        | PHOBOS_ANIM_CRATER_DETACHED_REPORT
+        | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+        | PHOBOS_SHIELD_TRANSFER_STATE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -3000,6 +3018,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_JUMPJET_OVERRIDES
             | PHOBOS_ANIM_WEAPON_ATTACH
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
+            | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            | PHOBOS_SHIELD_TRANSFER_STATE
             | PLAN_ORDERS
     ) {
         &[]
@@ -3017,21 +3037,45 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_ANIM_CRATER_DETACHED_REPORT {
-            &[ANIM_PHOBOS_ATTACH_FIELDS]
+        if source == PHOBOS_SHIELD_TRANSFER_STATE {
+            &[KRATOS_AIRCRAFT_ATTITUDE_FIELD]
+        } else if source == PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED {
+            &[
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+            ]
+        } else if source == PHOBOS_ANIM_CRATER_DETACHED_REPORT {
+            &[
+                ANIM_PHOBOS_ATTACH_FIELDS,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+            ]
         } else if source == PHOBOS_ANIM_WEAPON_ATTACH {
-            &[ANIM_DETACHED_REPORT_FIELD]
+            &[
+                ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+            ]
         } else if source == PHOBOS_MIND_CONTROL_THREAT_DELAY {
             &[
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_JUMPJET_OVERRIDES {
             &[
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_PARASITE {
             &[
@@ -3039,6 +3083,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == KRATOS_ANIM_DAMAGE {
             &[
@@ -3048,6 +3095,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_WARHEAD_ANIM {
             &[
@@ -3058,6 +3108,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_FIRING_ANIM {
             &[
@@ -3070,6 +3123,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_WEAPON_FIRING {
             &[
@@ -3083,6 +3139,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_DROP_POD {
             &[
@@ -3098,6 +3157,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -3115,6 +3177,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -3133,6 +3198,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -3155,6 +3223,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -3178,6 +3249,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -3202,6 +3276,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -3230,6 +3307,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -3261,6 +3341,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3293,6 +3376,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3327,6 +3413,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3362,6 +3451,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         } else {
             &[
@@ -3398,6 +3490,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3426,6 +3521,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 ATTACHED_ANIM_POSITION_DEFAULT,
             ),
             ("AnimTypeReferences", "detached_report", NONE_OPTION),
+            ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY),
+            ("Seldom", "saved_shield", NONE_OPTION),
             ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ),
             ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
@@ -3550,7 +3647,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_PARASITE
             | PHOBOS_JUMPJET_OVERRIDES
             | PHOBOS_ANIM_WEAPON_ATTACH
-            | PHOBOS_ANIM_CRATER_DETACHED_REPORT => &[],
+            | PHOBOS_ANIM_CRATER_DETACHED_REPORT
+            | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3640,7 +3739,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_PARASITE
             | PHOBOS_JUMPJET_OVERRIDES
             | PHOBOS_ANIM_WEAPON_ATTACH
-            | PHOBOS_ANIM_CRATER_DETACHED_REPORT => &[],
+            | PHOBOS_ANIM_CRATER_DETACHED_REPORT
+            | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3675,8 +3776,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     crate::sim::game_entity::clear_legacy_spawn_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_AIRCRAFT_ATTITUDE
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -3814,7 +3914,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -3903,6 +4003,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ])
             .collect()
     }
@@ -4032,7 +4135,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4063,7 +4166,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4071,17 +4174,49 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
+        assert_eq!(snapshot_layout(), KRATOS_AIRCRAFT_ATTITUDE);
+        let shield_transfer = previous_layout(PHOBOS_SHIELD_TRANSFER_STATE)
+            .expect("the shield transfer-state writer");
+        assert!(shield_transfer.absent_fields.is_empty());
+        assert!(shield_transfer.common_absent_fields.is_empty());
         assert_eq!(
-            snapshot_layout(),
-            PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            shield_transfer.always_absent_fields,
+            [KRATOS_AIRCRAFT_ATTITUDE_FIELD]
         );
+        assert!(shield_transfer.removed_fields.is_empty());
+        assert!(shield_transfer.absent_variants.is_empty());
+        let combined = previous_layout(PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED)
+            .expect("the combined anim writer");
+        assert!(combined.absent_fields.is_empty());
+        assert!(combined.common_absent_fields.is_empty());
+        assert_eq!(
+            combined.always_absent_fields,
+            [
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+            ]
+        );
+        assert!(combined.removed_fields.is_empty());
+        assert!(combined.absent_variants.is_empty());
+        assert!(combined.absent_fills.iter().any(|&(owner, field, fill)| {
+            (owner, field, fill) == ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY)
+        }));
+        assert!(combined.absent_fills.iter().any(|&(owner, field, fill)| {
+            (owner, field, fill) == ("Seldom", "saved_shield", NONE_OPTION)
+        }));
         let crater_detached = previous_layout(PHOBOS_ANIM_CRATER_DETACHED_REPORT)
             .expect("the crater and detached-report writer");
         assert!(crater_detached.absent_fields.is_empty());
         assert!(crater_detached.common_absent_fields.is_empty());
         assert_eq!(
             crater_detached.always_absent_fields,
-            [ANIM_PHOBOS_ATTACH_FIELDS]
+            [
+                ANIM_PHOBOS_ATTACH_FIELDS,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+            ]
         );
         assert!(crater_detached.removed_fields.is_empty());
         assert!(crater_detached.absent_variants.is_empty());
@@ -4091,7 +4226,12 @@ mod tests {
         assert!(weapon_attach.common_absent_fields.is_empty());
         assert_eq!(
             weapon_attach.always_absent_fields,
-            [ANIM_DETACHED_REPORT_FIELD]
+            [
+                ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+            ]
         );
         assert!(weapon_attach.removed_fields.is_empty());
         assert!(weapon_attach.absent_variants.is_empty());
@@ -4104,7 +4244,10 @@ mod tests {
             [
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD
+                ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD
             ]
         );
         assert!(mind_control.removed_fields.is_empty());
@@ -4152,7 +4295,10 @@ mod tests {
             [
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
-                ANIM_DETACHED_REPORT_FIELD
+                ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD
             ]
         );
         assert!(jumpjet.removed_fields.is_empty());
@@ -4167,6 +4313,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(parasite.removed_fields.is_empty());
@@ -4186,6 +4335,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(kratos.removed_fields.is_empty());
@@ -4203,6 +4355,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(warhead_anim.removed_fields.is_empty());
@@ -4222,6 +4377,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(firing_anim.removed_fields.is_empty());
@@ -4243,6 +4401,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(weapon_firing.removed_fields.is_empty());
@@ -4265,6 +4426,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
@@ -4289,6 +4453,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -4315,6 +4482,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -4345,6 +4515,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -4398,6 +4571,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -4435,6 +4611,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -4466,6 +4645,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
@@ -4491,6 +4673,9 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 MIND_CONTROL_THREAT_FRAME_FIELD,
                 ANIM_DETACHED_REPORT_FIELD,
+                SHIELD_ATTACHED_FIELD,
+                SELDOM_SAVED_SHIELD_FIELD,
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
             ]
         );
         assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
@@ -4612,7 +4797,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4643,7 +4828,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4736,7 +4921,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4807,7 +4992,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             // Eight bytes of empty attached-routine map, eight bytes of empty
             // warhead-animation runtime map, plus the radar color's four
@@ -4855,7 +5040,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            KRATOS_AIRCRAFT_ATTITUDE
         );
     }
 
@@ -4932,7 +5117,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED);
+            assert_eq!(header.layout, KRATOS_AIRCRAFT_ATTITUDE);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -5035,7 +5220,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -6419,10 +6604,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(
-                migrated.layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            );
+            assert_eq!(migrated.layout, KRATOS_AIRCRAFT_ATTITUDE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -6514,7 +6696,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6804,7 +6986,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6833,8 +7015,8 @@ mod tests {
         let current = save_codec::serialize(&entity).unwrap();
         assert_eq!(
             current.len(),
-            old.len() + 8 + 1 + 4 + 4,
-            "the two new entity fields, the warhead interval counter and the mind-control threat frame add their wire bytes"
+            old.len() + 8 + 1 + 4 + 4 + 1,
+            "the two new entity fields, the warhead interval counter, the mind-control threat frame and the absent parked-shield option add their wire bytes"
         );
 
         let mut missing = Vec::new();
@@ -6860,6 +7042,15 @@ mod tests {
             missing.iter().any(|&(_, fill)| fill == &[0][..]),
             "the FireOnce latch conversion emits a zero fill"
         );
+        let fill = missing
+            .iter()
+            .find_map(|&(offset, fill)| (offset == old.len()).then_some(fill))
+            .expect("the direct GameEntity reader reaches absent kratos_aircraft_attitude last");
+        assert_eq!(
+            fill,
+            &[0],
+            "the ghost field consumes the snapshot wire's one-byte absent Option tag"
+        );
     }
 
     #[test]
@@ -6871,7 +7062,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6887,7 +7078,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -6942,7 +7133,7 @@ mod tests {
     fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/phobos-anim-weapon-attach-and-crater-detached.sav",
+                "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
@@ -7013,7 +7204,7 @@ mod tests {
             migrate(&mut converted).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&converted).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
             let mut objects = 0;
@@ -7040,7 +7231,7 @@ mod tests {
     fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
             let bytes = crate::test_fixture::bytes(
-                "tools/save_compatibility/fixtures/phobos-anim-weapon-attach-and-crater-detached.sav",
+                "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
             )
             .to_vec();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
@@ -7126,7 +7317,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_metadata(&current).unwrap().layout,
-                PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
+                KRATOS_AIRCRAFT_ATTITUDE
             );
             GameSnapshot::load_with_resources(&current).unwrap();
         });
