@@ -130,7 +130,6 @@ pub(super) use receiver_fixture_gates::{
 };
 pub(crate) use receiver_radiation::apply_building_radiation;
 pub(crate) use receiver_radiation::apply_foot_radiation;
-pub(crate) use receiver_radiation::foot_radiation_could_apply;
 pub(crate) use receiver_radiation::radiation_reaches_building;
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 
@@ -556,7 +555,6 @@ pub(crate) fn apply_area_damage_in_run(
         warhead,
         affects_tiberium,
         origin,
-        None,
         run.effects(),
     );
     let mut effects = DeathEffects::default();
@@ -643,11 +641,8 @@ struct AreaAtImpact<'r> {
     aoe: combat_aoe::AoEDamageResult,
 }
 
-/// The shared first half of Apply_area_damage489280: wall routing and
-/// receiver collection, including the air query at the exact impact.
-/// `prepared` holds receivers a worker gathered ahead for this detonation;
-/// they replace the collection only while it would still change nothing on
-/// the map and every input it was gathered for still matches.
+/// Route walls and collect receivers at the moment of impact. Earlier
+/// detonations in this batch may already have changed the map or its occupants.
 fn collect_area_at<'r>(
     world: &mut Simulation,
     rules: &RuleSet,
@@ -657,7 +652,6 @@ fn collect_area_at<'r>(
     warhead: &'r WarheadType,
     affects_tiberium: bool,
     origin: (u64, Option<InternedId>, InternedId),
-    prepared: Option<combat_aoe::PreparedArea>,
     effects: &mut FrameEffects<'_>,
 ) -> AreaAtImpact<'r> {
     // Kratos `MapClass_DamageArea` (hook `0x489280`): one `TransactMoney` per entry.
@@ -694,49 +688,19 @@ fn collect_area_at<'r>(
         sub_y,
         z_leptons,
     };
-    // Receiver test fixtures intercept the collection itself.
-    #[cfg(any(test, feature = "test-support"))]
-    let prepared = prepared.filter(|_| world.receiver_fixture.is_none());
-    let prepared = prepared.filter(|prepared| {
-        let key = combat_aoe::AreaDamageKey {
-            cell: (rx, ry),
-            air_impact,
-            damage,
-            origin: origin.into(),
-            scenario_no_damage: world.session.no_damage(),
-            harvester_immune: world.session.harvester_immune(),
-        };
-        prepared.key == key
-            && world.map.resolved_terrain.as_ref().is_some_and(|terrain| {
-                combat_aoe::area_collection_reads_only(
-                    terrain,
-                    world.map.overlay_grid.as_ref(),
-                    overlay_registry,
-                    (rx, ry),
-                    damage,
-                    warhead,
-                    affects_tiberium,
-                    key.scenario_no_damage,
-                    rules.ares(),
-                )
-            })
-    });
-    let aoe = match prepared {
-        Some(prepared) => prepared.result,
-        None => collect_area(
-            world,
-            rules,
-            overlay_registry,
-            (rx, ry),
-            damage,
-            warhead,
-            affects_tiberium,
-            origin,
-            Some(air_impact),
-            z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
-            effects,
-        ),
-    };
+    let aoe = collect_area(
+        world,
+        rules,
+        overlay_registry,
+        (rx, ry),
+        damage,
+        warhead,
+        affects_tiberium,
+        origin,
+        Some(air_impact),
+        z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
+        effects,
+    );
     AreaAtImpact {
         continuation: AreaDamageContinuation {
             cell: (rx, ry),
@@ -1398,6 +1362,8 @@ fn commit_entity(
         // rewrite its damage), and the rules entry a name resolves to never
         // changes during the call, so the call resolves it once.
         let receiver_warhead = world.interner.warhead_type(event.warhead_ref, rules);
+        let nonprovocative =
+            rules.phobos() && receiver_warhead.is_some_and(|warhead| warhead.nonprovocative());
         if !run.selected_units.is_empty() {
             run.selected_units.retain(|&id| id != target_id);
         }
@@ -1865,6 +1831,7 @@ fn commit_entity(
                     Some(event.warhead_ref),
                     source_house,
                     rules,
+                    true,
                 ))
             } else {
                 Some(1.0)
@@ -1928,9 +1895,18 @@ fn commit_entity(
         // (`vt+0x1E8(0xF, 0)`). The removal runs here, before the receiver's
         // timer and flag writes, which it does not read; the other two follow
         // them, as natively.
-        let starts_berserk = receiver_outcome
+        let psychedelic_transition = receiver_outcome
             .and_then(|resolved| resolved.outcome.psychedelic_value)
-            .is_some()
+            .map(|raw| {
+                let current_timer = world
+                    .substrate
+                    .entities
+                    .get(target_id)
+                    .map_or(0, |target| target.berserk().timer());
+                let warhead = rules.warhead(world.interner.resolve(event.warhead_ref));
+                receiver_health::psychedelic_transition(rules, warhead, current_timer, raw)
+            });
+        let starts_berserk = psychedelic_transition.is_some_and(|transition| transition.activates)
             && world
                 .substrate
                 .entities
@@ -1974,6 +1950,7 @@ fn commit_entity(
             world,
             rules,
             receiver_outcome,
+            psychedelic_transition,
             run.effects(),
             true,
         )
@@ -2084,7 +2061,8 @@ fn commit_entity(
             && let Some(target) = world.substrate.entities.get(target_id)
             && let Some(object) = world.interner.object_type(target.type_ref(), rules)
         {
-            protected_techno_response = attacker_id != RAD_NO_ATTACKER
+            protected_techno_response = !nonprovocative
+                && attacker_id != RAD_NO_ATTACKER
                 && object.to_protect
                 && world.houses.contains_key(&target.owner())
                 && !owner_is_human(&world.session, &world.houses, target.owner());
@@ -2304,23 +2282,27 @@ fn commit_entity(
                 death
                     .receiver_stage_trace
                     .push(ReceiverStageTrace::ShouldRetaliate { target_id });
-                let native = combat_targeting::should_retaliate_from_substrate(
-                    &world.substrate,
-                    &world.bombs,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &*world.team_script_vm,
-                    &world.houses,
-                    &world.map,
-                    &world.power_states,
-                    rules,
-                    target_id,
-                    attacker_id,
-                );
+                // Phobos `Nonprovocative` hook `0x708B0B` makes the native
+                // ShouldRetaliate answer false; a wasm `Retaliate` module can
+                // still override that native answer as usual.
+                let native = !nonprovocative
+                    && combat_targeting::should_retaliate_from_substrate(
+                        &world.substrate,
+                        &world.bombs,
+                        &world.interner,
+                        &world.terrain_objects,
+                        &world.session,
+                        &world.fog,
+                        &world.house_alliances,
+                        &world.active_wave_links,
+                        &*world.team_script_vm,
+                        &world.houses,
+                        &world.map,
+                        &world.power_states,
+                        rules,
+                        target_id,
+                        attacker_id,
+                    );
                 // Wasm module `Retaliate` (`ext_modules::control`).
                 wasm_retaliate = crate::sim::ext_modules::retaliate_ask(
                     &world.trigger_runtime,
@@ -2616,6 +2598,7 @@ fn commit_entity(
         // whose hit returned other than none (0) or gone (5) reports it to
         // its team; a killed member has already left it.
         if attacker_id != RAD_NO_ATTACKER
+            && !nonprovocative
             && !matches!(
                 receive_state,
                 damage::DamageState::Unaffected | damage::DamageState::AlreadyDead
@@ -2771,6 +2754,7 @@ fn commit_entity(
                     || receiver_warhead
                         .and_then(WarheadType::ares_combat)
                         .is_none_or(|combat| combat.malicious()))
+                && !nonprovocative
             {
                 let event = UnderAttackEvent {
                     rx: target.position.rx(),
@@ -2846,6 +2830,7 @@ fn commit_entity(
                     || receiver_warhead
                         .and_then(WarheadType::ares_combat)
                         .is_none_or(|combat| combat.malicious()),
+                !nonprovocative,
                 rules,
                 run.effects(),
             );
@@ -3984,7 +3969,6 @@ fn emit_detonation_receivers<'r>(
     detonation: &ProjectileDetonation,
     warhead: &'r WarheadType,
     trigger_skip: bool,
-    prepared: Option<combat_aoe::PreparedArea>,
     out: &mut CombatEmit,
     pings: &mut Vec<UnderAttackEvent>,
 ) -> (Option<AreaDamageContinuation<'r>>, bool) {
@@ -4265,7 +4249,6 @@ fn emit_detonation_receivers<'r>(
                     source_house,
                     detonation.payload.warhead,
                 ),
-                prepared,
                 run.effects(),
             );
             #[cfg(any(test, feature = "test-support"))]
@@ -4374,17 +4357,6 @@ fn emit_detonation_receivers<'r>(
             (None, crit_active)
         }
     }
-}
-
-/// The house an ordinary bullet detonation's area damage carries, for a
-/// worker that gathers the area's receivers ahead of the commit.
-pub(crate) fn planned_detonation_house(
-    entities: &EntityStore,
-    projectiles: &ProjectileStore,
-    detonation: &ProjectileDetonation,
-    rules: &RuleSet,
-) -> Option<InternedId> {
-    detonation_source_house(entities, projectiles, detonation, rules)
 }
 
 /// The detonating bullet's Location (`+0x9C`) and OnBridge, which
@@ -5020,23 +4992,16 @@ fn emit_detonation_anim(
 ///
 /// The selected animation constructs synchronously inside the tail, so its
 /// common identity and constructor RNG precede the next cluster's draws.
-///
-/// `prepared_areas` holds, per detonation in order, area receivers a worker
-/// gathered ahead for its first cluster; a missing entry collects as usual.
 pub(crate) fn commit_projectile_detonations_inline(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     projectile_detonations: &[ProjectileDetonation],
-    prepared_areas: Vec<Option<combat_aoe::PreparedArea>>,
     emit: &mut CombatEmit,
     under_attack_events: &mut Vec<UnderAttackEvent>,
 ) {
-    let mut prepared_areas = prepared_areas.into_iter();
     for request in projectile_detonations {
-        // Taken before any early exit, so each request keeps its own entry.
-        let mut prepared = prepared_areas.next().flatten();
         let current = world.projectiles.current_detonation(*request);
         let detonation = &current;
         let Some(warhead) = world
@@ -5147,7 +5112,6 @@ pub(crate) fn commit_projectile_detonations_inline(
                 &clustered,
                 warhead,
                 trigger_skip,
-                prepared.take(),
                 emit,
                 under_attack_events,
             );
@@ -5379,19 +5343,6 @@ pub(crate) fn commit_projectiles(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> LogicProjectileCommit {
-    commit_projectiles_with_areas(world, run, detonations, Vec::new(), rules, overlay_registry)
-}
-
-/// [`commit_projectiles`] with area receivers a worker gathered ahead: one
-/// entry per detonation, in order (see [`commit_projectile_detonations_inline`]).
-pub(crate) fn commit_projectiles_with_areas(
-    world: &mut Simulation,
-    run: &mut ReceiverRun,
-    detonations: &[ProjectileDetonation],
-    prepared_areas: Vec<Option<combat_aoe::PreparedArea>>,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-) -> LogicProjectileCommit {
     let mut emit = CombatEmit::default();
     let mut under_attack_events = Vec::new();
     commit_projectile_detonations_inline(
@@ -5400,7 +5351,6 @@ pub(crate) fn commit_projectiles_with_areas(
         rules,
         overlay_registry,
         detonations,
-        prepared_areas,
         &mut emit,
         &mut under_attack_events,
     );

@@ -228,14 +228,11 @@ pub fn render_game<S>(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
-    state.match_state.match_presentation.capture_build_area(
+    state.match_state.match_presentation.request_frame_data(
         state.match_state.sim_runtime,
         state.match_state.input,
         state.settings,
-    );
-    state.match_state.match_presentation.capture_planning(
-        state.match_state.sim_runtime,
-        state.match_state.input.planning().active(),
+        state.match_state.match_diagnostics.traced_actor(),
     );
     state
         .match_state
@@ -1075,6 +1072,7 @@ pub fn render_game<S>(
             object_layers: &world.object_layers,
             fogged_objects: &world.fogged_objects,
             building_status_text: &world.building_status_text,
+            building_range_shape: ui.building_range_shape.as_deref(),
             surface_effects,
             tactical_lines,
             persistent_lights,
@@ -1852,6 +1850,8 @@ fn upload_to_gpu(
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);
     pool.upload("software_cursor", &software_cursor);
     pool.upload("placement", &ui.placement);
+    pool.upload_strokes("building_range_lines", &ui.building_range_lines);
+    pool.upload("building_range_shapes", &ui.building_range_shapes);
     pool.upload("placement_ghost", &ui.placement_ghost);
     pool.upload_strokes("factory_rally_first", &ui.factory_rally_first);
     pool.upload_strokes("target_lines", &ui.target_line);
