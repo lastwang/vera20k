@@ -28,14 +28,14 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x006B);
 
 const SIZE_FILTER: u16 = 0x7122;
 const PLAYER_FILTER: u16 = 0x7123;
-const MODE_LIST: u16 = 0x6EB;
+pub const MODE_LIST: u16 = 0x6EB;
 pub const MAP_LIST: u16 = 0x553;
 const PREVIEW: u16 = 0x468;
 const STATUS_HELP: u16 = 0x695;
-/// The `SS_CENTER` headings: Select Engagement, Game Type, Game Map.
+/// The `SS_CENTER` headings: Select Engagement, Browse, Game Map.
 const HEADINGS: [(u16, &str, &str); 3] = [
     (0x7130, "GUI:SelectEngagement", "Select Engagement"),
-    (0x7131, "GUI:GameType", "Game Type"),
+    (0x7131, "VERA:MapBrowse", "Browse"),
     (0x7132, "GUI:GameMap", "Game Map"),
 ];
 /// VERA: the search line below the lists. Clicking it focuses the edit and
@@ -75,7 +75,7 @@ fn surface(window: RectPx) -> RectPx {
 }
 
 fn spec() -> NodeSpec {
-    // Centre each row vertically in its 19-px band and keep long titles on one
+    // Centre each row vertically in its band and keep long titles on one
     // line with clean left/right padding so they never collide with the
     // scrollbar or lose trailing words to an invisible second line.
     let list_align = (ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE).0.into();
@@ -165,6 +165,28 @@ pub fn sync_page(
         page::set(gui, root, MAP_SEARCH, Prop::Top, Value::Int(0));
         page::set(gui, root, MAP_SEARCH, Prop::AllSelected, Value::Bool(false));
     }
+    page::set(
+        gui,
+        root,
+        MODE_LIST,
+        Prop::RowHeight,
+        Value::Int(modal.mode_geometry(layout).metrics.row_h),
+    );
+    let maps = modal.map_geometry(layout);
+    page::set(
+        gui,
+        root,
+        MAP_LIST,
+        Prop::RowHeight,
+        Value::Int(maps.metrics.row_h),
+    );
+    page::set(
+        gui,
+        root,
+        MAP_LIST,
+        Prop::VisibleRows,
+        Value::Int(maps.visible_rows as i32),
+    );
     let selected = |row: Option<usize>| Value::Int(row.map_or(-1, |row| row as i32));
     for (id, window, rows, top, chosen) in [
         (
@@ -470,7 +492,10 @@ pub fn show_texts(
         (AUTHOR, credit),
     ];
     let headings = HEADINGS.map(|(id, key, fallback)| {
-        let caption = if missions && id == 0x7132 {
+        let caption = if id == 0x7132 && modal.shows_map_pictures() {
+            // The two columns have separate, aligned headings.
+            String::new()
+        } else if missions && id == 0x7132 {
             label("VERA:OnlineMapMissions", "Missions")
         } else {
             label(key, fallback)
@@ -578,7 +603,11 @@ fn take_events(
                     modal.click_mode_row(row as usize, layout, modes, records, last_mode_row);
             }
             PageEvent::Selected(MAP_LIST, row) if modal.selectable_row(row as usize) => {
-                modal.highlighted_filtered_index = Some(row as usize)
+                // A spare pixel below the last painted row is not the next map.
+                let visible = (row as usize).checked_sub(modal.map_top_index);
+                if visible.is_some_and(|i| i < modal.map_geometry(layout).visible_rows) {
+                    modal.highlighted_filtered_index = Some(row as usize);
+                }
             }
             PageEvent::Scrolled(MODE_LIST) => modal.mode_top_index = top(MODE_LIST),
             PageEvent::Scrolled(MAP_LIST) => modal.map_top_index = top(MAP_LIST),
