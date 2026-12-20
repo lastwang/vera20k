@@ -728,7 +728,11 @@ pub fn choose_map_paint(
     let hint_of = |id: i32| {
         (id == i32::from(choose_map_page::MAP_SEARCH) && search_visual.show_hint).then(|| {
             (
-                tr("VERA:MapSearchHint"),
+                tr(if modal.campaigns_selected() {
+                    "VERA:MissionSearchHint"
+                } else {
+                    "VERA:MapSearchHint"
+                }),
                 choose_map_page::MAP_SEARCH_INSET.x,
             )
         })
@@ -840,6 +844,8 @@ fn choose_map_rows(
                     tr("VERA:OnlineMaps")
                 } else if let Some(key) = chosen.online_category_label() {
                     format!("  {}", tr(key))
+                } else if chosen.id == crate::ui::skirmish_shell::map_browser::CAMPAIGNS {
+                    tr("VERA:ChooseCampaigns")
                 } else if chosen.id == crate::ui::skirmish_shell::RANDOM_MAPS_ROW {
                     tr("VERA:RandomMaps")
                 } else if chosen.id == crate::ui::skirmish_shell::FAVORITES_ROW {
@@ -887,6 +893,17 @@ fn choose_map_rows(
     (0..count)
         .map(|row| {
             let shown = (top..top + shown).contains(&row);
+            if shown
+                && !modes
+                && let Some(mission) = modal.mission_row(row)
+            {
+                let color = if mission.pick.is_none() {
+                    0x00ff_ffff
+                } else {
+                    u32::MAX
+                };
+                return (mission.label.clone(), color);
+            }
             (
                 shown.then(|| name(row)).flatten().unwrap_or_default(),
                 u32::MAX,
@@ -903,6 +920,8 @@ fn choose_map_empty_text(
 ) -> Option<String> {
     if modal.map_row_count() > 0 {
         None
+    } else if modal.campaigns_selected() {
+        Some(tr("VERA:NoMissionsFound"))
     } else if modal.filters.active() || !modal.search.is_empty() {
         Some(tr("VERA:OnlineMapsEmpty"))
     } else if modal.selected_mode.id == crate::ui::skirmish_shell::map_browser::CHOICE {
@@ -1098,6 +1117,7 @@ pub fn choose_map_prompt_labels(
     maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
+    modal: &crate::ui::skirmish_shell::ChooseMapModalState,
 ) -> (String, String) {
     use crate::ui::skirmish_shell::ChooseMapPromptKind;
     let record = prompt
@@ -1139,10 +1159,14 @@ pub fn choose_map_prompt_labels(
             tr_fill("VERA:MapSaveFailed", &[("name", &name)])
         }
         (ChooseMapPromptKind::RandomMapFailed, _) => tr("VERA:RandomMapSaveFailed"),
+        (ChooseMapPromptKind::EjectPlayers, _) => modal
+            .seat_change_notice()
+            .unwrap_or_else(|| strings.label("GUI:EjectPlayers", "This map will remove players.")),
         _ => strings.label("GUI:EjectAIPlayers", "GUI:EjectAIPlayers"),
     };
     let ok = match prompt.kind {
         ChooseMapPromptKind::EjectAi
+        | ChooseMapPromptKind::EjectPlayers
         | ChooseMapPromptKind::Downloaded
         | ChooseMapPromptKind::RandomMapFailed => strings.label("GUI:Ok", "OK"),
         _ => tr("VERA:Download"),
