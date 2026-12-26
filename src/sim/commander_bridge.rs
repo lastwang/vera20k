@@ -33,6 +33,9 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// Faster Adaptive production is limited to the opening battle frames.
+pub const OPENING_FRAMES: u32 = 3600;
+
 /// Tick entry point provided by `vera20k-sim-commander`.
 pub type CommanderTickFn = fn(&mut Simulation, &RuleSet, &mut FrameEffects<'_>) -> bool;
 
@@ -1170,4 +1173,16 @@ mod tests {
         kill(&mut sim, (17, 53), 130, true);
         assert_eq!(destroyed(&sim), [2800, 2100, 1400]);
     }
+}
+
+/// A normal strike cannot hit a vehicle inside its contacted factory.
+/// Ares excludes naval yards from this shield.
+pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    crate::sim::production::unit_war_factory_contact(
+        sim.occupancy(), sim.entities(), sim.interner(), id, rules,
+    ).is_some_and(|factory| {
+        !rules.ares() || !sim.entities().get(factory)
+            .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
+            .is_some_and(|ty| ty.naval)
+    })
 }

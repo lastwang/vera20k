@@ -589,6 +589,24 @@ fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
 }
 
 #[test]
+fn only_an_opening_placement_wakes_the_adaptive_commander() {
+    for (frame, expected) in [(3599, 3599), (3600, 3620)] {
+        let (mut sim, rules, owner, yard, product) = exit_fixture();
+        sim.session.set_binary_frame_for_test(frame);
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        house.vera_commander_mut().unwrap().next_think = 3620;
+        let mut effects = crate::sim::world::FrameEffects::default();
+        assert_eq!(
+            exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+            BuildingExit::Placed
+        );
+        assert_eq!(sim.houses[&owner].vera_commander().unwrap().next_think, expected);
+    }
+}
+
+#[test]
 fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
     let (mut sim, rules, owner, yard, product) = exit_fixture();
     let tank = sim
@@ -2494,4 +2512,33 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
         "abandoning a building factory must clear building_choice instead of promoting LAB"
     );
     assert!(sim.houses[&owner].ai_production().queued_buildings().is_empty());
+}
+
+#[test]
+fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
+         [VehicleTypes]\n0=ROBO\n[ROBO]\nStrength=180\n\
+         [BuildingTypes]\n0=POWR\n1=GAROBO\n[POWR]\nStrength=600\n\
+         [GAROBO]\nStrength=600\nPowersUnit=ROBO",
+    )).unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("AIHouse");
+    let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    house.base_plan_mut().set_nodes_for_test(["GAROBO", "POWR"].into_iter().map(|name| BasePlanNode {
+        type_or_control: rules.building_type_index(name).unwrap(),
+        packed_cell: 0, filled: false, retry_count: 0,
+    }).collect());
+    sim.houses.register(house);
+    let next = |sim: &mut Simulation| find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
+    );
+    assert_eq!(next(&mut sim), Some(1));
+    sim.vera_commander_mut(owner).unwrap().army.land_reach = Some(false);
+    assert_eq!(next(&mut sim), Some(1));
+    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(0);
+    assert_eq!(next(&mut sim), Some(0));
 }
