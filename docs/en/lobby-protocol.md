@@ -219,9 +219,10 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, dropship_loadout?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
 Terrain Deformation, Superweapon Limit, Building Production Queue,
-[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance, Retail pathfinding,
+[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
+[Dropships](dropship-loadout.md), Retail pathfinding,
 `[VERA] WasmBudget=` (positive `u32`, omitted when `0`) and Allow Automation. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
 file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off or zero, and
@@ -232,13 +233,14 @@ lobby that explicitly rejects the game mode or a Quick Match rule gives the host
 a reason to show and leaves the settings intact.
 
 For a generic 400 `invalid_options` response, the host checks that the publication
-is current before retrying. Lobbies advertising `auto_ready_option` already support
+is current before retrying. It retries without `dropship_loadout` first, on any lobby,
+as that is the newest switch. Lobbies advertising `auto_ready_option` already support
 the following six switches, so the host keeps them. On older lobbies the host
-retries without `automation_allowed` first, then without `unit_rebalance`,
+then retries without `automation_allowed`, then without `unit_rebalance`,
 `fix_original_bugs`, `retail_pathfinding`, No Harvester Auto-Attack and finally
 the Building Production Queue. Each retry tells the host which switch changed.
 Omitting `retail_pathfinding` selects VERA20K. Games with `retail_pathfinding`,
-`unit_rebalance`, or `automation_allowed` are unranked and ineligible
+`unit_rebalance`, `dropship_loadout`, or `automation_allowed` are unranked and ineligible
 for survival scores; turning them back off before starting restores
 normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
@@ -683,19 +685,36 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
 - `frame_intervals`, `frame_gaps_100`, `frame_gaps_250` and `frame_gap_max_ms`
   track foreground presents at 100 and 250 ms. A picture that needed no redraw
   breaks the interval. Zero intervals means there was no timing sample.
-  A loss of focus, game pause, campaign hold or reconnect breaks both gap series.
+  A loss of focus, game pause, open in-game menu, campaign hold, reconnect or
+  the hold for the announcer at the end of a match breaks both gap series.
 - `peak_units` is the highest sampled sum of observer unit counts less buildings
   across playing houses. Samples use committed ticks at most once per second
   and can miss shorter peaks. The value is null before the first sample.
+- `speed` is `{slowed_fps_min,slowed_fps_mean,behind_ms,behind_tick_ms,`
+  `behind_draw_ms,behind_screen_ms,behind_network_ms,refresh_hz,vsync}`. Games
+  before it omit it, and a lobby that does not know it drops the whole
+  `experience` object.
+  - `slowed_fps_min` and `slowed_fps_mean` are the relay's lowest and average
+    frame rate over `slowed_seconds`, null when it never slowed the match.
+  - `behind_ms` is how long this game was behind: at least 4 frames, or an eighth
+    of a second's, waited here for two seconds or more, as the relay judges a
+    player. It counts from when the game last kept up, so the stall that left
+    the frames waiting is included.
+  - The next four say what that time went to: running ticks and serving the
+    match, drawing, waiting for a free picture (with VSync, the screen's next
+    refresh) and waiting for overdue frames from the relay. A tick can run beside
+    a draw, so they can add up to more than `behind_ms`.
+  - `refresh_hz` is the refresh rate of the last screen the window was on, null
+    when the system named none from 20 to 1000 Hz, and `vsync` the player's
+    VSync setting.
 
 A start cancelled before play and a locally timed solo game have no network
 sample. A launched game with a live lobby visit can attach the same report to
 its finish. The service may keep reports for its operator without the player's
 name or address. If the service cannot read one it drops that report and the
 match still finishes. A service that refuses the field gets the same finish
-again without it. `tests/fixtures/lobby/network_quality.json` is a
-base report kept current by the game's tests. The optional interval measurements
-have a separate serialization test.
+again without it. `tests/fixtures/lobby/network_quality.json` is a report as a
+game sends it, every field filled, kept current by the game's tests.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
@@ -1312,7 +1331,7 @@ The survival leaderboard is separate from seasons and OS. It uses existing
 `finish` reports from public online rooms where the host left **Ranked game**
 enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
-without personal rules, Retail pathfinding, Unit Rebalance, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
+without personal rules, Retail pathfinding, Unit Rebalance, Dropships, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
 single AI in the map's designated starting position. Some maps require additional
 settings, such as Team D for the AI and zero starting units on Rubeno Tower.

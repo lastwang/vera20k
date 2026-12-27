@@ -673,3 +673,304 @@ fn renamed_chargers_are_planned_and_sent_only_to_chargeable_buildings() {
         assert!(orders.held(id));
     }
 }
+
+#[test]
+fn airborne_recruits_remain_available_when_foot_infantry_must_wait() {
+    for (fly, restriction, eligible) in [
+        ("yes", "", true),
+        ("no", "", false),
+        ("yes", "LandTargeting=1", false),
+        ("yes", "NavalTargeting=2", false),
+    ] {
+        let (rules, mut sim, owner) = arena_with(
+            12000,
+            &format!(
+                "[InfantryTypes]\n1=LIGHT\n[LIGHT]\nStrength=150\nSpeed=8\nJumpJet={fly}\n{restriction}\nCost=600\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Rifle\n"
+            ),
+        );
+        sim.spawn_object("GAPILE", "Russians", 12, 6, 0, &rules)
+            .unwrap();
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .grant_veteran_infantry();
+        for x in 8..18 {
+            sim.spawn_object("E1", "Russians", x, 14, 0, &rules)
+                .unwrap();
+        }
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, &sim);
+        let buildings = enemy(&sim, &profiles, "GAWEAP", 2);
+        let situation = Situation {
+            enemy: buildings.clone(),
+            enemy_static: buildings,
+            stranded_army: 1,
+            ..Situation::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            ..Default::default()
+        };
+        let (p, _) = plan(
+            &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        );
+        assert_eq!(
+            p.infantry
+                .contains(&index(&rules, ObjectCategory::Infantry, "LIGHT")),
+            eligible,
+            "{fly}, {restriction}: {:?}",
+            p.infantry
+        );
+        if eligible {
+            let mut waiting = situation;
+            waiting.lift_seats = 1;
+            let mut saving = tuning;
+            saving.infantry_credits = 100_000;
+            sim.spawn_object("GAWEAP", "Russians", 20, 6, 0, &rules)
+                .unwrap();
+            let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+            let factories = Factories::of(&view, &profiles, &rules, &sim);
+            assert!(factories.war_factories > 0);
+            let (p, _) = plan(
+                &sim, &rules, &view, &profiles, &factories, &waiting, &saving,
+            );
+            assert!(
+                !p.infantry
+                    .contains(&index(&rules, ObjectCategory::Infantry, "LIGHT"))
+            );
+            // Keep actual seats ahead of flying recruits, even if the latter
+            // score higher with the barracks promotion and the flight bonus.
+            for x in [12, 14] {
+                sim.spawn_object("GOOD", "Russians", x, 20, 0, &rules)
+                    .unwrap();
+            }
+            waiting.land_reach = true;
+            let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+            let factories = Factories::of(&view, &profiles, &rules, &sim);
+            for threshold in [0, 50] {
+                saving.save_for_best = threshold;
+                let (plan, _) = plan(
+                    &sim, &rules, &view, &profiles, &factories, &waiting, &saving,
+                );
+                assert_eq!(
+                    plan.infantry,
+                    vec![index(&rules, ObjectCategory::Infantry, "E1")]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gunships_and_flying_infantry_share_one_recruitment_bonus() {
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[InfantryTypes]\n1=LIGHT\n[LIGHT]\nStrength=150\nSpeed=8\nJumpJet=yes\nCost=60\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAPILE\nPrimary=Rifle\n\
+         [FLYER]\nCost=60\nIsSimpleDeployer=yes\nDeployFire=yes\nSecondary=Cannon\n\
+         [VehicleTypes]\n6=PLAIN\n[PLAIN]\nStrength=300\nCost=60\nSpeed=8\nJumpJet=yes\nPrimary=PeaGun\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 12, 6, 0, &rules)
+        .unwrap();
+    for x in 8..18 {
+        sim.spawn_object("E1", "Russians", x, 14, 0, &rules)
+            .unwrap();
+    }
+    for x in 6..24 {
+        sim.spawn_object("LIGHT", "Russians", x, 16, 0, &rules)
+            .unwrap();
+        if x != 23 {
+            sim.spawn_object("FLYER", "Russians", x, 18, 0, &rules)
+                .unwrap();
+        }
+    }
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let gunship = sim.interner().get("FLYER").unwrap();
+    assert!(profiles.get(gunship).unwrap().mobile_gunship());
+    let buildings = enemy(&sim, &profiles, "GAWEAP", 2);
+    let mut situation = Situation {
+        enemy: buildings.clone(),
+        enemy_static: buildings,
+        stranded_army: 1,
+        ..Situation::default()
+    };
+    let tuning = BrainTuning {
+        next_gen: true,
+        kite_air: true,
+        ..Default::default()
+    };
+    let recruits = |sim: &Simulation, situation: &Situation| {
+        let view = view::View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        plan(
+            sim, &rules, &view, &profiles, &factories, situation, &tuning,
+        )
+        .0
+        .infantry
+        .contains(&index(&rules, ObjectCategory::Infantry, "LIGHT"))
+    };
+    assert!(recruits(&sim, &situation));
+    situation.hold_jets = true;
+    assert!(!recruits(&sim, &situation));
+    situation.hold_jets = false;
+    let plain = profiles.get(sim.interner().get("PLAIN").unwrap()).unwrap();
+    assert!(!plain.mobile_gunship() && plain.rate_vs_buildings() > 0);
+    for name in ["FLYER", "PLAIN"] {
+        let mut full = sim.clone();
+        full.spawn_object(name, "Russians", 23, 18, 0, &rules)
+            .unwrap();
+        assert!(!recruits(&full, &situation), "{name}");
+    }
+}
+
+#[test]
+fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[InfantryTypes]\n1=MECH\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=FREIGHT\n[FREIGHT]\nStrength=300\nCost=500\nSpeed=7\nPassengers=4\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\nOwner=Russians\nTechLevel=1\nPrerequisite=GAYARD\n\
+         [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
+    );
+    for (x, name) in [(5, "GAPILE"), (10, "GAWEAP"), (15, "SMALL")] {
+        sim.spawn_object(name, "Russians", x, 7, 0, &rules).unwrap();
+    }
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let request = |sim: &Simulation| {
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let roster = PlayerBuildRoster::of(sim, &rules, owner);
+        let mut situation = Situation {
+            land_reach: true,
+            ..Default::default()
+        };
+        let needs_yard = crate::sim::vera_commander::army::tech_rides::request_shuttle(
+            sim,
+            &rules,
+            &view,
+            &profiles,
+            &roster,
+            &Default::default(),
+            &factories,
+            &mut situation,
+        );
+        assert!(!needs_yard, "a compatible lift avoids an unnecessary shipyard");
+        let tuning = BrainTuning {
+            next_gen: true,
+            ..Default::default()
+        };
+        let p = plan(
+            sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        )
+        .0;
+        (situation, p)
+    };
+    let (needed, before) = request(&sim);
+    assert!(needed.lift_wanted && !needed.wants_engineer);
+    assert_eq!(
+        before.unit.first(),
+        Some(&index(&rules, ObjectCategory::Vehicle, "ROOMY"))
+    );
+    assert!(
+        !before
+            .unit
+            .contains(&index(&rules, ObjectCategory::Vehicle, "SMALL"))
+    );
+    sim.spawn_object("ROOMY", "Russians", 17, 12, 0, &rules)
+        .unwrap();
+    let (ready, after) = request(&sim);
+    assert!(ready.wants_engineer && !ready.lift_wanted);
+    assert_eq!(
+        after.infantry.first(),
+        Some(&index(&rules, ObjectCategory::Infantry, "MECH"))
+    );
+}
+
+#[test]
+fn an_engineer_shuttle_only_justifies_a_yard_for_an_eligible_craft() {
+    for (owner_name, level, expected) in [
+        ("Russians", 1, true),
+        ("Americans", 1, false),
+        ("Russians", -1, false),
+        ("Russians", 11, false),
+    ] {
+        let (rules, mut sim, owner) = arena_with(
+            12000,
+            &format!(
+                "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [InfantryTypes]\n1=MECH\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\n\
+             [VehicleTypes]\n6=FREIGHT\n[FREIGHT]\nStrength=300\nCost=500\nSpeed=7\n\
+             Passengers=4\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\n\
+             Owner={owner_name}\nTechLevel={level}\nPrerequisite=GAYARD\n"
+            ),
+        );
+        sim.spawn_object("MECH", "Russians", 6, 7, 0, &rules)
+            .unwrap();
+        sim.spawn_object("GAWEAP", "Russians", 12, 6, 0, &rules)
+            .unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let need = crate::sim::vera_commander::army::tech_rides::request_shuttle(
+            &sim,
+            &rules,
+            &view,
+            &profiles,
+            &PlayerBuildRoster::of(&sim, &rules, owner),
+            &Default::default(),
+            &Factories::of(&view, &profiles, &rules, &sim),
+            &mut Situation::default(),
+        );
+        assert_eq!(need, expected, "{owner_name} {level}");
+    }
+}
+
+#[test]
+fn spies_cross_water_only_with_a_lift_that_accepts_the_chosen_type() {
+    let (rules, mut sim, owner) = arena_with(
+        4000,
+        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n6=COURIER\n[COURIER]\nStrength=300\nPassengers=3\nSizeLimit=1\n\
+         MovementZone=Fly\nJumpJet=yes\nSpeed=9\n\
+         [InfantryTypes]\n1=LARGE\n2=SMALL\n\
+         [LARGE]\nStrength=70\nCost=600\nSpeed=4\nSize=2\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [SMALL]\nStrength=70\nCost=800\nSpeed=4\nSize=1\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 5, 7, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let pick = |sim: &Simulation| {
+        let view = View::read(sim, &rules, &profiles, owner, false, true).unwrap();
+        let roster = PlayerBuildRoster::of(sim, &rules, owner);
+        let spy = crate::sim::vera_commander::army::insertion::spy_for_ride(
+            sim,
+            &rules,
+            &view,
+            &profiles,
+            &Default::default(),
+            &roster,
+        )?;
+        let situation = Situation {
+            wants_spy: true,
+            spy_passenger: Some(spy),
+            ..Default::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            ..Default::default()
+        };
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let plan = plan(
+            sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        )
+        .0;
+        plan.infantry.first().copied()
+    };
+    assert_eq!(pick(&sim), None);
+    sim.spawn_object("COURIER", "Russians", 9, 8, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        pick(&sim),
+        Some(index(&rules, ObjectCategory::Infantry, "SMALL"))
+    );
+}
