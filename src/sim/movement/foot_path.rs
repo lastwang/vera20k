@@ -253,6 +253,29 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
         self.corridor_heading(pos, layer, true)
     }
 
+    fn corridor_parked(&self, pos: (u16, u16), layer: MovementLayer) -> bool {
+        let Some((id, owner)) = self.corridor_vehicle else {
+            return false;
+        };
+        let (alliances, interner) = self.friends;
+        self.occupancy.get(pos.0, pos.1).is_some_and(|cell| {
+            cell.iter_layer(layer).any(|m| {
+                m.entity_id != id
+                    && !m.is_building
+                    && self
+                        .entities
+                        .get_with_slot_hint(m.slot, m.entity_id)
+                        .is_some_and(|(slot, e)| {
+                            let category = self.entities.category_at(slot);
+                            let other = self.entities.owner_at(slot);
+                            (category.is_unit() || category.is_infantry())
+                                && e.navigation.nav_com().is_none()
+                                && (other == owner || alliances.is_allied(interner, owner, other))
+                        })
+            })
+        })
+    }
+
     fn passage(
         &self,
         grid: &crate::sim::pathfinding::PathGrid,
@@ -1481,6 +1504,7 @@ pub(super) fn foot_core_search(
     // returned overlay stays alive through the finishing passes and is
     // discarded on success or failure before FootMark1.
     let mover_peer = super::path_markers::bridge_marker_peer(entities, id, rules, interner);
+    let terrain_object_on = |cell| terrain_objects.id_at(cell).is_some();
     let marker_context = super::path_markers::DeferredBridgeMarker {
         mover_id: id,
         mover: mover_peer.as_ref(),
@@ -1490,7 +1514,7 @@ pub(super) fn foot_core_search(
         terrain: resolved_terrain,
         playfield_bounds,
     }
-    .reading(entities, raw_occupation);
+    .reading(entities, raw_occupation, &terrain_object_on);
     let (actor, actor_status) = entities.get_with_status(id).expect("live path requester");
     let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
