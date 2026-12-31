@@ -16,7 +16,6 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
-use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::sim::temporal_state::TemporalState;
 use crate::sim::world::sinking_state::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
@@ -247,11 +246,11 @@ impl Clone for NamesUnread {
 
 /// Rare attached superweapon and Behind-indicator links kept out of line so
 /// common units carry a single nullable pointer instead of ~40 bytes.
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct RareEntityLinks {
-    ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
-    ares_super_target: Option<(u16, u16)>,
-    behind_anim: Option<crate::sim::anim_class::AnimId>,
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RareEntityLinks {
+    pub ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
+    pub ares_super_target: Option<(u16, u16)>,
+    pub behind_anim: Option<crate::sim::anim_class::AnimId>,
 }
 
 const DEFAULT_RARE_ENTITY_LINKS: RareEntityLinks = RareEntityLinks {
@@ -434,14 +433,6 @@ pub struct Attachments {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
-    /// Foot's independent tracker Cell, slot-notification Cell and retained
-    /// airborne-vector membership. Only the shared Foot air owner writes them.
-    /// `None` represents `FootAirState::new(self.stable_id)`.
-    #[serde(default)]
-    foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
-    /// Rare Ares attached superweapon / target and Behind indicator Anim links.
-    #[serde(default)]
-    rare_links: Sparse<RareEntityLinks>,
     /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
@@ -462,15 +453,6 @@ pub struct Attachments {
     /// paralysis clock ([`parasite`](crate::sim::combat::parasite)).
     #[serde(default)]
     parasite: FootParasite,
-    /// The Iron Curtain or Force Shield state: the curtain's timer and its
-    /// tint stage. `None` until the first curtain; `Some` after it,
-    /// nullifying all damage (except healing) while the timer runs
-    /// ([`is_invulnerable`]). Applied by superweapon launch handlers;
-    /// `superweapon::invulnerability` owns it.
-    ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
-    #[serde(default)]
-    invulnerability: Option<InvulnerabilityState>,
     /// The approach pitch: zero at construction, written by the Fly approach
     /// and consumed by landing and Aircraft unload. Independent of body
     /// rocking and of the active or suspended locomotor.
@@ -742,6 +724,12 @@ pub struct Seldom {
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
     pub phobos_revert_on_exit_latch: crate::sim::auto_death_state::RevertOnExitLatch,
+    /// Phobos `FootExt::OriginalPassengerOwner` (`Ext/Foot/Body.h`): the
+    /// passenger's owner when it boarded a transport whose
+    /// `Passengers.SyncOwner` and `Passengers.SyncOwner.RevertOnExit` both
+    /// resolve true. Saved and hashed when present.
+    #[serde(default)]
+    pub original_passenger_owner: Option<InternedId>,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -1099,6 +1087,12 @@ pub struct Seldom {
     /// [`Self::shield`] is absent meanwhile.
     #[serde(default)]
     pub saved_shield: Option<Box<crate::sim::shield_state::ShieldState>>,
+    /// Phobos `TechnoExt::CanCloakDuringRearm` (`Ext/Techno/Body.h:49`):
+    /// whether the weapon that started the current rearm timer has
+    /// `DecloakToFire=no`. Written by `GameEntity::rearm_after_fire` and read
+    /// by `CanAutoCloak`'s rearm gate while Phobos plays.
+    #[serde(default)]
+    can_cloak_during_rearm: bool,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1327,6 +1321,12 @@ impl GameEntity {
         &mut self.seldom.passenger_deletion_timer
     }
 
+    /// Phobos `TechnoExt::CanCloakDuringRearm`, set by the weapon that last
+    /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
+    pub fn can_cloak_during_rearm(&self) -> bool {
+        self.seldom.can_cloak_during_rearm
+    }
+
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
     /// Added_To_Game502C3C skips its active counter; UI-name51F2C0 uses
     /// TXT_TECHNICIAN. The flag persists across placement and capture.
@@ -1407,49 +1407,6 @@ impl GameEntity {
         self.unit_delivery_no_base = self.category().is_structure() && !base_normal;
     }
 
-    pub fn ares_super_weapon(&self) -> Option<crate::sim::hunter_seeker_state::AttachedSuper> {
-        self.attachments().rare_links.ares_super_weapon
-    }
-
-    pub fn set_ares_super_weapon(
-        &mut self,
-        origin: crate::sim::hunter_seeker_state::AttachedSuper,
-    ) {
-        self.attachments_mut().rare_links.ares_super_weapon = Some(origin);
-    }
-
-    pub fn ares_super_target(&self) -> Option<(u16, u16)> {
-        self.attachments().rare_links.ares_super_target
-    }
-
-    /// SW_EMPulse::Activate's two stores (10071245..1007126C).
-    pub fn attach_ares_super_target(
-        &mut self,
-        origin: crate::sim::hunter_seeker_state::AttachedSuper,
-        target: Option<(u16, u16)>,
-    ) {
-        self.attachments_mut().rare_links.ares_super_weapon = Some(origin);
-        self.attachments_mut().rare_links.ares_super_target = target;
-    }
-
-    /// Saved extension effects must be admitted by the game that resumes
-    /// them: a game Ares plays in (`ares`, [`RuleSet::ares`]).
-    /// Keep the raw delivery override private to its entity owner.
-    ///
-    /// [`RuleSet::ares`]: crate::rules::ruleset::RuleSet::ares
-    pub fn validate_ares_compatibility(&self, ares: bool) -> Result<(), &'static str> {
-        if !ares && self.unit_delivery_no_base {
-            return Err("delivery base overrides require a game Ares plays in");
-        }
-        if !ares
-            && (self.attachments().rare_links.ares_super_weapon.is_some()
-                || self.attachments().rare_links.ares_super_target.is_some())
-        {
-            return Err("attached superweapons require a game Ares plays in");
-        }
-        Ok(())
-    }
-
     pub fn unit_delivery_provides_base_space(&self) -> bool {
         !self.unit_delivery_no_base
     }
@@ -1527,6 +1484,12 @@ impl GameEntity {
         self.seldom.ammo.as_mut()
     }
 
+    /// Drops the ammo component for a passenger whose type still authors ammo.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_ammo_for_test(&mut self) {
+        self.seldom.ammo = None;
+    }
+
     /// Building442C81, Unit735592, Infantry517D69 and Aircraft414033 writes.
     pub fn initialize_ammo_from_type(&mut self, object: &crate::rules::object_type::ObjectType) {
         let ammo = TechnoAmmo::from_type(object);
@@ -1553,8 +1516,21 @@ impl GameEntity {
         damage: i32,
         now: i32,
     ) {
+        if self.reduce_ammo_readiness(object, damage) {
+            self.start_reloading_ammo(object, now);
+        }
+    }
+
+    /// The count write of [`Self::reduce_ammo_for_damage`], without the
+    /// trailing `StartReloading`. World callers run the Phobos shared-ammo
+    /// hook between the two steps. Answers whether an ammo owner was ready.
+    pub fn reduce_ammo_readiness(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        damage: i32,
+    ) -> bool {
         if !object.damage_reduces_readiness {
-            return;
+            return false;
         }
         if let Some(ammo) = self.ammo_mut() {
             ammo.reduce_readiness(
@@ -1563,7 +1539,9 @@ impl GameEntity {
                 object.ammo,
                 object.readiness_reduction_multiplier,
             );
-            self.start_reloading_ammo(object, now);
+            true
+        } else {
+            false
         }
     }
 
@@ -1616,6 +1594,21 @@ impl GameEntity {
         is_moving: impl FnOnce(&Self) -> Option<bool>,
     ) -> Result<(), String> {
         if !object.mobile_fire {
+            self.reanchor_unit_reload_for_motion(object, now, is_moving)?;
+        }
+        self.reload_techno_ammo(object, now, ares);
+        Ok(())
+    }
+
+    /// The MobileFire clock re-anchor at the head of [`Self::reload_unit_ammo`]
+    /// (`UnitClass::Reload736CA0` before its inherited Techno Reload).
+    pub fn reanchor_unit_reload_for_motion(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        is_moving: impl FnOnce(&Self) -> Option<bool>,
+    ) -> Result<(), String> {
+        if !object.mobile_fire {
             let moving = is_moving(self).ok_or_else(|| {
                 "Unit Reload736CA0 requires ILocomotion+10 (E_POINTER)".to_owned()
             })?;
@@ -1626,7 +1619,6 @@ impl GameEntity {
                     .start(now, remaining.wrapping_add(1));
             }
         }
-        self.reload_techno_ammo(object, now, ares);
         Ok(())
     }
 
@@ -1691,20 +1683,35 @@ impl GameEntity {
         now: i32,
         ares: bool,
     ) {
-        if self.techno_ammo_reloads(object, now) {
-            let ammo = self.ammo_mut().unwrap();
-            if ares {
-                ammo.reload_rounds(
-                    object.techno_combat().ammo().reload_amount(ammo.current()),
-                    object.ammo,
-                );
-            } else {
-                ammo.reload_round();
-            }
+        if self.reload_techno_ammo_round(object, now, ares) {
             // Foot/Unit Mark(2)4D3780 returns immediately, before any
             // callback or spatial write. No redraw event is synthesized.
             self.start_reloading_ammo(object, now);
         }
+    }
+
+    /// The round addition of [`Self::reload_techno_ammo`] without its trailing
+    /// `StartReloading` (`0x6FB080`). World callers run the Phobos shared-ammo
+    /// hook between the two steps. Answers whether a round was added.
+    pub fn reload_techno_ammo_round(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        now: i32,
+        ares: bool,
+    ) -> bool {
+        if !self.techno_ammo_reloads(object, now) {
+            return false;
+        }
+        let ammo = self.ammo_mut().unwrap();
+        if ares {
+            ammo.reload_rounds(
+                object.techno_combat().ammo().reload_amount(ammo.current()),
+                object.ammo,
+            );
+        } else {
+            ammo.reload_round();
+        }
+        true
     }
 
     /// Techno+0x284, the Chronosphere warp-in's frames.
@@ -2480,8 +2487,19 @@ impl GameEntity {
     /// Retail gamemd.exe TechnoClass::Detach710410, then
     /// ObjectClass::DetachParachute5F6DA0: owner+60 clears only matching
     /// retained Anim identities, before the child's owner reference clears.
-    pub fn attached_anim_expired(&mut self, animation: u64) {
-        self.expire_behind_anim(animation);
+    pub fn attached_anim_expired(
+        &mut self,
+        animation: u64,
+        rare_links: &mut Sparse<RareEntityLinks>,
+    ) {
+        // Behind-indicator expiry, in the store's rare-links column: clear
+        // only a matching stored anim, freeing storage via `set_value`
+        // when the row falls back to the all-`None` default.
+        if rare_links.is_stored() && rare_links.behind_anim == Some(animation) {
+            let mut next = (**rare_links).clone();
+            next.behind_anim = None;
+            rare_links.set_value(next);
+        }
         self.drain.expire_anim(animation);
         if let Some(control) = self.seldom.mind_control.stored_mut() {
             control.anim_pointer_expired(animation);
@@ -3162,8 +3180,6 @@ mod ext_state_modifiers_entity;
 mod game_entity_attach_effect_entity;
 #[path = "game_entity/emp_entity.rs"]
 mod game_entity_emp_entity;
-#[path = "game_entity/foot_air_entity.rs"]
-mod game_entity_foot_air_entity;
 #[path = "game_entity/pip_fill_entity.rs"]
 mod game_entity_pip_fill_entity;
 #[path = "infantry_entity.rs"]
